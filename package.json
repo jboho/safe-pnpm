@@ -23,7 +23,7 @@
     "assets/"
   ],
   "dependencies": {
-    "@socketsecurity/cli": "1.17.1"
+    "@socketsecurity/cli": "1.18.2"
   },
   "engines": {
     "node": ">=16"
