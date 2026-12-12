@@ -45,8 +45,6 @@ const SCANNED = [
   "npm --audit-level high i",
   "npm --lockfile-version 3 i",
   "npm --some-future-flag value i",
-  "yarn --emoji false add x",
-  "yarn --some-future-flag value add x",
   "pnpm --socket install",
   "yarn global add x",
   "yarn --silent global add x",
@@ -62,6 +60,9 @@ const SCANNED = [
   // pnpm's string flags never take a flag as their value
   "pnpm -C --dir server install",
   "pnpm --reporter --dir server install",
+  // yarn: a flag with no value before the command, and a workspace's name
+  "yarn --silent add x",
+  "yarn workspace app add x",
 ];
 
 const NATIVE = [
@@ -85,6 +86,20 @@ const NATIVE = [
   "yarn global",
   "npm -C docs run build",
   "pnpm --dir test run build",
+  // yarn runs the first word as a package script when it is not a command
+  "yarn myscript add x",
+  "yarn myscript install",
+  "yarn workspace app myscript add x",
+];
+
+// yarn: an unknown word right after a flag the wrapper does not know may be
+// that flag's value or a package script yarn runs with the rest as its
+// arguments. Scanning would run the script in the fetch phase, next to the
+// registry token, and running natively would skip the scan, so both refuse.
+const AMBIGUOUS = [
+  "yarn --emoji false add x",
+  "yarn --some-future-flag value add x",
+  "yarn --silent myscript add x",
 ];
 
 const GLOBAL = [
@@ -135,4 +150,4 @@ const WRAPPER_CASES = [
   ["yarn", ["global", "add", "pkg"]],
 ];
 
-module.exports = { SCANNED, NATIVE, GLOBAL, LOCAL, WRAPPER_CASES };
+module.exports = { SCANNED, NATIVE, AMBIGUOUS, GLOBAL, LOCAL, WRAPPER_CASES };

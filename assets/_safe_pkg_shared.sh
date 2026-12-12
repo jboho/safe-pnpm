@@ -98,8 +98,15 @@ _safe_pkg_valueflags() {
 #   _safe_pkg_yarn_berry_check refuses: `link`, `unlink`, `version` (but not
 #   `version check`), `set resolution` (printed as `setresolution`) and
 #   `pack --install-if-needed` (printed as `packinstall`).
+#   yarn runs any other first word as a package script, with the words after
+#   it as the script's arguments, so for yarn an unknown word ends the walk
+#   (run native, like `yarn run`), except right after a flag missing from the
+#   list: that word may be the flag's value instead. If an install word comes
+#   later, both readings are possible, and the walk prints `ambiguous`, which
+#   _safe_pkg_dispatch refuses. `workspace NAME` and Yarn 2+ `workspaces
+#   foreach` come before the command they run.
 _safe_pkg_subcmd() {
-  local manager="$1" install native valueflags a f n inst skip=0 seen=0 g=0 berry=0 ws=0 pend=""
+  local manager="$1" install native valueflags a f n inst skip=0 seen=0 g=0 berry=0 ws=0 pend="" uf=0 pf amb=0
   shift
   case "$manager" in
     pnpm)
@@ -121,16 +128,19 @@ _safe_pkg_subcmd() {
   valueflags=" $(_safe_pkg_valueflags "$manager") "
   for a in "$@"; do
     case "$a" in
-      -*=*) skip=0; continue ;;
+      -*=*) skip=0; uf=0; continue ;;
       -*)
         skip=0
         case "$valueflags" in *" $a "*) skip=1 ;; esac
         [ "$skip" = 0 ] && _safe_pkg_dir_flag "$manager" "$a" > /dev/null && skip=1
+        uf=$((1 - skip))
         continue ;;
     esac
     n="$(printf '%s' "$a" | tr '[:upper:]' '[:lower:]')"
     n="${n//-/}"
     [ -z "$n" ] && continue
+    pf="$uf"
+    uf=0
     inst=0
     case "$install" in *" $n "*) inst=1 ;; esac
     if [ "$inst" = 0 ] && [ "$manager" = "npm" ] && [ "${#n}" -ge 2 ]; then
@@ -156,6 +166,7 @@ _safe_pkg_subcmd() {
     fi
     if [ "$manager" = "yarn" ] && [ "$n" = "global" ]; then g=1; continue; fi
     if [ "$ws" = 1 ] && [ "$n" = "focus" ]; then printf '%s\n' focus; return 0; fi
+    if [ "$ws" = 1 ] && [ "$n" = "foreach" ]; then ws=0; continue; fi
     ws=0
     if [ "$berry" = 1 ] && [ "$n" = "workspaces" ]; then ws=1; continue; fi
     if [ "$berry" = 1 ]; then
@@ -170,7 +181,16 @@ _safe_pkg_subcmd() {
       esac
     fi
     case "$native" in *" $n "*) return 0 ;; esac
-    if [ "$inst" = 1 ]; then printf '%s\n' "$n"; return 0; fi
+    if [ "$inst" = 1 ]; then
+      [ "$amb" = 1 ] && n=ambiguous
+      printf '%s\n' "$n"; return 0
+    fi
+    if [ "$manager" = "yarn" ]; then
+      # The workspace's name is skipped like a flag's value.
+      if [ "$n" = "workspace" ]; then skip=1; continue; fi
+      [ "$pf" = 1 ] || return 0
+      amb=1
+    fi
   done
   [ "$pend" = version ] && { printf '%s\n' version; return 0; }
   if [ "$manager" = "yarn" ] && [ "$seen" = 0 ]; then
@@ -1346,6 +1366,12 @@ _safe_pkg_dispatch() {
         return 1 ;;
     esac
   done
+
+  if [ "$manager" = "yarn" ] && [ "$(_safe_pkg_subcmd yarn "$@")" = ambiguous ]; then
+    echo "✗ safe-pnpm: a word before the yarn command follows a flag the wrapper does not know, so yarn could read it as that flag's value or as a package script to run with the rest as its arguments, and the wrapper cannot tell which. Write the flag as --flag=value, or run a script with yarn run." >&2
+    echo "  To run it without the safety checks: $(_safe_pkg_bypass "$manager")$(printf ' %q' "$@")" >&2
+    return 1
+  fi
 
   if _safe_pkg_is_global "$@"; then
     echo "✗ safe-pnpm: global installs are not supported through the wrapper; the sandbox would install into a throwaway container and change nothing on this machine." >&2
