@@ -64,8 +64,18 @@ the project:
   manager fills in environment variables there, so a project could put the
   token into a URL or a file name.
 - sets `configByUri` in `pnpm-workspace.yaml`.
+- sets `globalconfig`, `userconfig` or `prefix` in its `.npmrc`. npm reads
+  the project file first, and these pick the other settings files it reads
+  next (`prefix` through `PREFIX/etc/npmrc`), so a project could load a file
+  the check never sees.
+- sets `--use-yarnrc` or `--har` in `.yarnrc`, with or without a command
+  (`--install.har`). The first makes Yarn 1 read another settings file. The
+  second saves every request, with its token, to a file the build phase can
+  read.
 - has a line the check cannot read the way the package manager does, such as
-  a backslash or a control character, an ini `[section]` in `.npmrc`, an
+  a quoted `.npmrc` key or value that is not plain text (`strict-ssl='false'`
+  reads as JSON `false`), a backslash or a control character, an ini
+  `[section]` in `.npmrc`, an
   indented or comma-joined key in `.yarnrc`, or in `pnpm-workspace.yaml` a
   quoted or indented top-level key, or a registry, proxy or certificate
   setting written as anything but one-line `key: value`.
