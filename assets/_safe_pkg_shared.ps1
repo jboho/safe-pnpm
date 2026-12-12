@@ -98,32 +98,38 @@ function _Safe_Pkg_Audit {
     if (-not (Test-Path -LiteralPath (Join-Path $SnapDir $Lockfile) -PathType Leaf)) { return $true }
 
     $mgr = (_Safe_Pkg_Native_Exe $Manager)
-    $auditDir = New-Item -Type Directory (Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName()))
+    # -LiteralPath throughout: a temp folder named with * ? or [ would read as
+    # a wildcard.
+    $auditDir = _Safe_Pkg_New_Temp_Dir
     $auditOut = [IO.Path]::GetTempFileName()
     try {
-        Copy-Item -Recurse -Path (Join-Path $SnapDir '*') -Destination $auditDir.FullName
+        Get-ChildItem -LiteralPath $SnapDir | Copy-Item -Recurse -Destination $auditDir
         $npmrc = Join-Path $TmpDir '.npmrc'
-        if (Test-Path -LiteralPath $npmrc -PathType Leaf) { Copy-Item -LiteralPath $npmrc (Join-Path $auditDir.FullName '.npmrc') }
+        if (Test-Path -LiteralPath $npmrc -PathType Leaf) { Copy-Item -LiteralPath $npmrc (Join-Path $auditDir '.npmrc') }
         $yarnrc = Join-Path $TmpDir '.yarnrc'
         if (Test-Path -LiteralPath $yarnrc -PathType Leaf) {
             Get-Content -LiteralPath $yarnrc | Where-Object { $_ -notmatch '^\s*"?yarn-path' } |
-                Set-Content (Join-Path $auditDir.FullName '.yarnrc')
+                Set-Content -LiteralPath (Join-Path $auditDir '.yarnrc')
         }
 
         Write-Host "→ $Manager audit..." -ForegroundColor Cyan
-        Push-Location $auditDir.FullName
+        Push-Location -LiteralPath $auditDir
         try {
+            # A redirect (*> file) reads its path as a wildcard and, when that
+            # fails, skips the command. A program that fails to start also
+            # keeps the old $LASTEXITCODE, so the code is preset.
+            $global:LASTEXITCODE = 1
             switch ($Manager) {
-                'pnpm' { & $mgr audit --audit-level moderate --config.ignore-pnpmfile=true *> $auditOut }
-                'npm'  { & $mgr audit --audit-level moderate *> $auditOut }
-                'yarn' { & $mgr audit *> $auditOut }
+                'pnpm' { & $mgr audit --audit-level moderate --config.ignore-pnpmfile=true *>&1 | Out-File -LiteralPath $auditOut }
+                'npm'  { & $mgr audit --audit-level moderate *>&1 | Out-File -LiteralPath $auditOut }
+                'yarn' { & $mgr audit *>&1 | Out-File -LiteralPath $auditOut }
             }
             $auditRc = $LASTEXITCODE
         } finally {
             Pop-Location
         }
         if ($auditRc -ne 0) {
-            Get-Content $auditOut -Tail 40 | ForEach-Object { [Console]::Error.WriteLine($_) }
+            Get-Content -LiteralPath $auditOut -Tail 40 | ForEach-Object { [Console]::Error.WriteLine($_) }
             if ($env:SAFE_PNPM_STRICT -eq '1') {
                 Write-Host "✗ $Manager audit failed or found issues. Blocking (SAFE_PNPM_STRICT=1)." -ForegroundColor Red
                 return $false
@@ -137,7 +143,7 @@ function _Safe_Pkg_Audit {
         }
         return $true
     } finally {
-        Remove-Item -Recurse -Force $auditDir.FullName, $auditOut -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $auditDir, $auditOut -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -711,7 +717,7 @@ function _Safe_Pkg_Socket_Scan {
     $socketCmd = Join-Path $HOME ".safe-pnpm\socket"
     $classifier = Join-Path $HOME ".safe-pnpm\socket-classify.js"
 
-    if (-not (Test-Path $socketCmd) -or -not (Test-Path $classifier)) {
+    if (-not (Test-Path -LiteralPath $socketCmd) -or -not (Test-Path -LiteralPath $classifier)) {
         if ($strict) {
             Write-Host "✗ Socket scan requested but not installed — run 'safe-pnpm setup' (SAFE_PNPM_SOCKET_STRICT=1)." -ForegroundColor Red
             return $false
@@ -726,7 +732,7 @@ function _Safe_Pkg_Socket_Scan {
     # --report waits for the scan to finish and applies the org policy; without
     # it `scan create` can never surface findings.
     & $socketCmd scan create . --report --json --no-spinner --no-banner 2>$null |
-        Out-File -FilePath $out.FullName -Encoding utf8
+        Out-File -LiteralPath $out.FullName -Encoding utf8
     $rc = $LASTEXITCODE
 
     # A missing `node` leaves $LASTEXITCODE at the Socket CLI's exit code, which
@@ -738,7 +744,7 @@ function _Safe_Pkg_Socket_Scan {
         $reason = "node not found; Socket results cannot be read."
         $verdict = 4
     }
-    Remove-Item $out.FullName -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $out.FullName -Force -ErrorAction SilentlyContinue
 
     if ($verdict -eq 0) { return $true }
 
@@ -938,7 +944,7 @@ function _Safe_Pkg_Malware_Scan {
     $verdict = 4
     $reason = "Malware scan not installed — run 'safe-pnpm setup'."
 
-    if (Test-Path $scanner) {
+    if (Test-Path -LiteralPath $scanner) {
         Write-Host "→ Malware scan (OSV)..." -ForegroundColor Cyan
         # A missing `node` leaves $LASTEXITCODE at whatever an earlier native
         # command set (often 0), which would read as a pass.

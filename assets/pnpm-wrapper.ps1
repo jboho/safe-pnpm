@@ -52,12 +52,12 @@ function global:pnpm {
     }
 
     # Extract the safe-pnpm-only --socket flag so it never reaches pnpm.
-    $socketFlag = $args -contains '--socket'
-    $passArgs = @($args | Where-Object { $_ -ne '--socket' })
+    $socketFlag = $args -ccontains '--socket'
+    $passArgs = @($args | Where-Object { $_ -cne '--socket' })
 
     # A missing function is a non-terminating error in PowerShell, so a check
     # that calls one would print it and let the install through.
-    if (@(Get-Command _Safe_Pkg_Is_Global, _Safe_Pkg_Dir_Flag, _Safe_Pkg_Quote_Args, _Safe_Pkg_Lockfile_Dir_Setting, _Safe_Pkg_Unshared_Lockfile_Setting -ErrorAction SilentlyContinue).Count -ne 5) {
+    if (@(Get-Command _Safe_Pkg_Is_Global, _Safe_Pkg_Dir_Flag, _Safe_Pkg_Quote_Args, _Safe_Pkg_Lockfile_Dir_Setting, _Safe_Pkg_Unshared_Lockfile_Setting, _Safe_Pkg_New_Temp_Dir -ErrorAction SilentlyContinue).Count -ne 6) {
         Write-Host "✗ safe-pnpm: _safe_pkg_shared.ps1 is missing or out of date; run safe-pnpm update." -ForegroundColor Red
         $global:LASTEXITCODE = 1
         throw 'safe-pnpm: command refused'
@@ -91,8 +91,20 @@ function global:pnpm {
 
     if (-not (_Safe_Pkg_Prescan -Manager pnpm -Lockfile 'pnpm-lock.yaml' -Socket:$socketFlag)) { $global:LASTEXITCODE = 1; throw 'safe-pnpm: command refused' }
 
-    docker info 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0) {
+    # A docker that is missing or fails to start leaves $LASTEXITCODE as the
+    # last command set it, so it is looked up first and the code preset. The
+    # catch keeps a start failure out of a caller's try (path-shim.ps1).
+    $dockerUp = [bool](Get-Command docker -ErrorAction Ignore)
+    if ($dockerUp) {
+        $global:LASTEXITCODE = 1
+        try {
+            docker info 2>$null | Out-Null
+            $dockerUp = $LASTEXITCODE -eq 0
+        } catch {
+            $dockerUp = $false
+        }
+    }
+    if (-not $dockerUp) {
         _Safe_Pkg_Native_Fallback -Manager pnpm -PassArgs $passArgs
         return
     }
@@ -118,10 +130,10 @@ function global:pnpm {
         $d = Split-Path $d -Parent
     }
 
-    $tmpDir = New-TemporaryFile | ForEach-Object { Remove-Item $_ -Force; New-Item -Type Directory $_ }
+    $tmpDir = _Safe_Pkg_New_Temp_Dir
     # Host-only, never mounted into a container: the post-fetch manifest
     # snapshots that copy-back reads from.
-    $snapDir = New-TemporaryFile | ForEach-Object { Remove-Item $_ -Force; New-Item -Type Directory $_ }
+    $snapDir = _Safe_Pkg_New_Temp_Dir
 
     # tmpDir holds a copy of .npmrc (registry token); remove both dirs even if the
     # run is interrupted with Ctrl-C.
@@ -129,7 +141,7 @@ function global:pnpm {
 
         Push-Location $workspaceRoot
         foreach ($f in @('package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc')) {
-            if (Test-Path $f) { Copy-Item $f $tmpDir.FullName }
+            if (Test-Path $f) { Copy-Item $f $tmpDir }
         }
         $members = @()
         if (Test-Path "pnpm-workspace.yaml") {
@@ -138,7 +150,7 @@ function global:pnpm {
                                $_.DirectoryName -ne $workspaceRoot } |
                 ForEach-Object {
                     $member = $_.DirectoryName.Substring($workspaceRoot.Length).TrimStart([char]'\', [char]'/')
-                    $dest = Join-Path $tmpDir.FullName $member
+                    $dest = Join-Path $tmpDir $member
                     New-Item -Type Directory -Force $dest | Out-Null
                     Copy-Item $_.FullName $dest
                     $member
@@ -146,13 +158,13 @@ function global:pnpm {
         }
         Pop-Location
 
-        $lockfileSetting = @(_Safe_Pkg_Lockfile_Dir_Setting -Dir $tmpDir.FullName)
+        $lockfileSetting = @(_Safe_Pkg_Lockfile_Dir_Setting -Dir $tmpDir)
         if ($lockfileSetting.Count -eq 2) {
             Write-Host "✗ safe-pnpm: $(Join-Path $workspaceRoot $lockfileSetting[0]) sets $($lockfileSetting[1]), so pnpm would write the lockfile somewhere other than the one the scan checks. Remove the setting and run the command again." -ForegroundColor Red
             $global:LASTEXITCODE = 1
             throw 'safe-pnpm: command refused'
         }
-        $unshared = _Safe_Pkg_Unshared_Lockfile_Setting -Dir $tmpDir.FullName -Root $workspaceRoot -PassArgs $passArgs
+        $unshared = _Safe_Pkg_Unshared_Lockfile_Setting -Dir $tmpDir -Root $workspaceRoot -PassArgs $passArgs
         if ($unshared) {
             Write-Host "✗ safe-pnpm: $unshared, so pnpm would keep a lockfile in each workspace member and there is no root lockfile to scan." -ForegroundColor Red
             Write-Host "  Set shared-workspace-lockfile=true (the default) and run the command again. To run it without the safety checks: $(_Safe_Pkg_Bypass pnpm) $(_Safe_Pkg_Quote_Args $passArgs)" -ForegroundColor Red
@@ -173,49 +185,49 @@ function global:pnpm {
         $tokenEnv = @()
         if ($env:NODE_AUTH_TOKEN) { $tokenEnv += @('-e','NODE_AUTH_TOKEN') }
         if ($env:NPM_TOKEN)       { $tokenEnv += @('-e','NPM_TOKEN') }
-        $tokenEnv += @(_Safe_Pkg_User_Auth -TmpDir $tmpDir.FullName)
+        $tokenEnv += @(_Safe_Pkg_User_Auth -TmpDir $tmpDir)
 
         # pnpm-arch.js deletes it when it restores the snapshot, before the
         # audit copies snapDir.
-        $archSaved = Join-Path $snapDir.FullName 'arch-saved.json'
-        [void](_Safe_Pkg_Host_Platform -Manager pnpm -TmpDir $tmpDir.FullName -Saved $archSaved)
+        $archSaved = Join-Path $snapDir 'arch-saved.json'
+        [void](_Safe_Pkg_Host_Platform -Manager pnpm -TmpDir $tmpDir -Saved $archSaved)
 
         # Phase 1: fetch (network on, token available, scripts disabled).
-        $p1 = @('run','--rm','--cap-drop','ALL') + (_Safe_Pkg_Hardening) + $userFlags + @('-v',"$($tmpDir.FullName):/app",'-w',$workdir) +
+        $p1 = @('run','--rm','--cap-drop','ALL') + (_Safe_Pkg_Hardening) + $userFlags + @('-v',"$($tmpDir):/app",'-w',$workdir) +
             $tokenEnv + @('safe-pnpm:latest','pnpm') + $passArgs + @('--ignore-scripts') + $storeFlag
         & docker @p1
         $rc = $LASTEXITCODE
 
         # Known-malware check on the tree phase 1 resolved, before any package
         # code runs. A hit discards the sandbox: nothing is built or copied back.
-        if ($rc -eq 0 -and -not (_Safe_Pkg_Malware_Scan (Join-Path $tmpDir.FullName 'pnpm-lock.yaml'))) { $rc = 1 }
+        if ($rc -eq 0 -and -not (_Safe_Pkg_Malware_Scan (Join-Path $tmpDir 'pnpm-lock.yaml'))) { $rc = 1 }
 
         if ($rc -eq 0) {
             $manifests = @('package.json','pnpm-lock.yaml') + @($members | ForEach-Object { Join-Path $_ 'package.json' })
-            _Safe_Pkg_Copy_Files -From $tmpDir.FullName -To $snapDir.FullName -RelPaths $manifests
-            if (-not (_Safe_Pkg_Pnpm_Arch_Restore (Join-Path $snapDir.FullName 'package.json') $archSaved)) { $rc = 1 }
+            _Safe_Pkg_Copy_Files -From $tmpDir -To $snapDir -RelPaths $manifests
+            if (-not (_Safe_Pkg_Pnpm_Arch_Restore (Join-Path $snapDir 'package.json') $archSaved)) { $rc = 1 }
         }
 
         if ($rc -eq 0) {
             # CVE audit on the resolved tree, after the snapshot and before any
             # build script. A block discards the sandbox like a malware hit does.
-            if (-not (_Safe_Pkg_Audit pnpm 'pnpm-lock.yaml' $snapDir.FullName $tmpDir.FullName)) { $rc = 1 }
+            if (-not (_Safe_Pkg_Audit pnpm 'pnpm-lock.yaml' $snapDir $tmpDir)) { $rc = 1 }
         }
 
         if ($rc -eq 0) {
             # `pnpm fetch` only populates the store; there is nothing to build.
             if ($cmd -ne 'fetch') {
                 # Strip registry credentials before any build script can run.
-                _Safe_Pkg_Strip_NpmrcAuth (Join-Path $tmpDir.FullName '.npmrc')
-                _Safe_Pkg_Strip_NpmrcAuth (Join-Path $tmpDir.FullName '.yarnrc')
-                Remove-Item -LiteralPath (Join-Path $tmpDir.FullName '.safe-home/.npmrc') -Force -ErrorAction SilentlyContinue
+                _Safe_Pkg_Strip_NpmrcAuth (Join-Path $tmpDir '.npmrc')
+                _Safe_Pkg_Strip_NpmrcAuth (Join-Path $tmpDir '.yarnrc')
+                Remove-Item -LiteralPath (Join-Path $tmpDir '.safe-home/.npmrc') -Force -ErrorAction SilentlyContinue
 
                 $netFlag = @('--network','none')
                 if ($env:SAFE_PNPM_BUILD_NETWORK -eq '1') { $netFlag = @() }
 
                 # Phase 2: build (no token, no .npmrc auth, network off by default).
                 $p2 = @('run','--rm','--cap-drop','ALL') + (_Safe_Pkg_Hardening) + $userFlags + $netFlag +
-                    @('-v',"$($tmpDir.FullName):/app",'-w',$workdir,'safe-pnpm:latest','pnpm','install','--offline','--config.trust-lockfile=true') + $storeFlag
+                    @('-v',"$($tmpDir):/app",'-w',$workdir,'safe-pnpm:latest','pnpm','install','--offline','--config.trust-lockfile=true') + $storeFlag
                 & docker @p2
                 $rc = $LASTEXITCODE
             }
@@ -224,14 +236,14 @@ function global:pnpm {
             # come back, so phase 2 cannot plant node_modules elsewhere in the project.
             $moduleDirs = @('node_modules') + @($members | ForEach-Object { Join-Path $_ 'node_modules' })
             foreach ($rel in $moduleDirs) {
-                if (-not (_Safe_Pkg_Copy_Modules -Base $tmpDir.FullName -Rel $rel -DestRoot $workspaceRoot)) { $rc = 1 }
+                if (-not (_Safe_Pkg_Copy_Modules -Base $tmpDir -Rel $rel -DestRoot $workspaceRoot)) { $rc = 1 }
             }
-            _Safe_Pkg_Copy_Files -From $snapDir.FullName -To $workspaceRoot -RelPaths $manifests
+            _Safe_Pkg_Copy_Files -From $snapDir -To $workspaceRoot -RelPaths $manifests
         }
 
         $global:LASTEXITCODE = $rc
     } finally {
-        Remove-Item -Recurse -Force $tmpDir.FullName, $snapDir.FullName -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $tmpDir, $snapDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
