@@ -286,7 +286,17 @@ pnpm install
 
 The wrapper copies only the `~/.npmrc` auth lines whose value is exactly
 `${NODE_AUTH_TOKEN}` or `${NPM_TOKEN}` into the fetch phase; literal tokens stay
-on the host. pnpm 11 ignores a `${NPM_TOKEN}` auth line in the project `.npmrc`.
+on the host.
+
+With a token set, npm, pnpm and Yarn 1 installs first check the project's
+registry settings, so a cloned project can't send your token to a server it
+picked. The wrapper refuses a project registry that is not the public npm or
+Yarn registry, not a registry in your `~/.npmrc`, and not an `https://` URL
+under a host your `~/.npmrc` has an auth line for (the setup above passes). It
+also refuses a proxy or certificate setting that differs from your `~/.npmrc`,
+and any `${...}` in the project `.npmrc` unless your `~/.npmrc` has the same
+line. The refusal names the line to add to `~/.npmrc` if you trust the server.
+See [private-registry.md](./docs/private-registry.md#what-the-wrapper-checks-first).
 
 The token is available only during the script-free **fetch** phase and is
 withheld (along with any `.npmrc` credential lines) during the **build** phase,

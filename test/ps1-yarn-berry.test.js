@@ -538,6 +538,7 @@ before(() => {
     "yarn-wrapper.ps1",
     "yarn-berry-check.js",
     "link-check.js",
+    "npmrc-check.js",
   ]) {
     fs.copyFileSync(path.join(ASSETS, f), path.join(safe, f));
   }

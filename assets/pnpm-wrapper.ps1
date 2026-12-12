@@ -78,7 +78,7 @@ function global:pnpm {
 
     # A missing function is a non-terminating error in PowerShell, so a check
     # that calls one would print it and let the install through.
-    if (@(Get-Command _Safe_Pkg_Is_Global, _Safe_Pkg_Dir_Flag, _Safe_Pkg_Quote_Args, _Safe_Pkg_Lockfile_Dir_Setting, _Safe_Pkg_Unshared_Lockfile_Setting, _Safe_Pkg_New_Temp_Dir -ErrorAction SilentlyContinue).Count -ne 6) {
+    if (@(Get-Command _Safe_Pkg_Is_Global, _Safe_Pkg_Dir_Flag, _Safe_Pkg_Quote_Args, _Safe_Pkg_Lockfile_Dir_Setting, _Safe_Pkg_Unshared_Lockfile_Setting, _Safe_Pkg_New_Temp_Dir, _Safe_Pkg_Npmrc_Check -ErrorAction SilentlyContinue).Count -ne 7) {
         Write-Host "✗ safe-pnpm: _safe_pkg_shared.ps1 is missing or out of date; run safe-pnpm update." -ForegroundColor Red
         $global:LASTEXITCODE = 1
         throw 'safe-pnpm: command refused'
@@ -199,6 +199,7 @@ function global:pnpm {
             $global:LASTEXITCODE = 1
             throw 'safe-pnpm: command refused'
         }
+        _Safe_Pkg_Npmrc_Check -TmpDir $tmpDir -Manager pnpm -Project $workspaceRoot
 
         $workdir = if ($relPath) { "/app/$($relPath -replace '\\','/')" } else { "/app" }
         # Per-manager store kept under /app so phase 2 resolves fully offline,

@@ -1021,6 +1021,38 @@ function _Safe_Pkg_User_Auth {
     return @('-e', 'NPM_CONFIG_USERCONFIG=/app/.safe-home/.npmrc')
 }
 
+# With a token in the environment, refuses a registry, proxy or TLS setting in
+# the sandbox copies that the user's npmrc does not have, or a ${VAR}: phase 1
+# could send the token there. See _safe_pkg_npmrc_check in _safe_pkg_shared.sh.
+# Anything but a complete "ok" answer refuses. The helper runs from its own
+# folder, as _Safe_Pkg_Yarn_Berry_Helper explains.
+function _Safe_Pkg_Npmrc_Check {
+    param([string]$TmpDir, [string]$Manager, [string]$Project)
+    if (-not ($env:NODE_AUTH_TOKEN -or $env:NPM_TOKEN)) { return }
+    $why = 'the registry settings check failed; run safe-pnpm update. Nothing was installed.'
+    try {
+        $dir = [IO.Path]::Combine($HOME, '.safe-pnpm')
+        $helper = [IO.Path]::Combine($dir, 'npmrc-check.js')
+        $src = if ($env:NPM_CONFIG_USERCONFIG) { $env:NPM_CONFIG_USERCONFIG }
+            elseif ($env:npm_config_userconfig) { $env:npm_config_userconfig }
+            else { Join-Path $HOME '.npmrc' }
+        $node = _Safe_Pkg_App node
+        if (-not [IO.File]::Exists($helper)) {
+            $why = 'the registry settings check is not installed; run safe-pnpm update. Nothing was installed.'
+        } elseif (-not $node) {
+            $why = 'node was not found on PATH, and the registry settings check needs it. Nothing was installed.'
+        } else {
+            $run = _Safe_Pkg_Exec -Exe $node -Arguments @($helper, $Manager, $TmpDir, $Project, $src) -WorkDir $dir -Capture
+            $m = [regex]::Match($run.Out, '\A(?:ok|refuse\n([^\n]+))\n\z')
+            if ($run.Rc -eq 0 -and $m.Success) {
+                if (-not $m.Groups[1].Success) { return }
+                $why = $m.Groups[1].Value -creplace '[\x00-\x1F\x7F]', '?'
+            }
+        }
+    } catch { $why = "the registry settings check could not run: $($_.Exception.Message)" }
+    _Safe_Pkg_Refuse $why
+}
+
 # See _safe_pkg_host_platform in _safe_pkg_shared.sh. Native optional
 # dependencies (rollup, esbuild, ...) come as one package per platform and the
 # container picks the Linux one, so tools run on a Windows or macOS host fail.

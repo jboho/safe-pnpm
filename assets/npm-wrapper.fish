@@ -85,7 +85,7 @@ function npm
 
     # An older _safe_pkg_prescan.fish lacks some of the checks below, and each
     # would then be an unknown command that lets the install through.
-    if not functions -q _safe_pkg_prescan _safe_pkg_is_global _safe_pkg_dir_flag
+    if not functions -q _safe_pkg_prescan _safe_pkg_is_global _safe_pkg_dir_flag _safe_pkg_npmrc_check
         echo "✗ safe-pnpm: _safe_pkg_prescan.fish is missing or out of date; run safe-pnpm update." >&2
         return 1
     end
@@ -156,6 +156,11 @@ function npm
         if test -f $f
             cp $f $tmpdir/
         end
+    end
+
+    if not _safe_pkg_npmrc_check $tmpdir npm (pwd)
+        _safe_pkg_untrack $tmpdir $snapdir
+        return 1
     end
 
     # Per-manager cache kept under /app so phase 2 resolves fully offline.
