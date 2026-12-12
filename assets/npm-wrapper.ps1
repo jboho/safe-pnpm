@@ -57,7 +57,7 @@ function global:npm {
 
     # A missing function is a non-terminating error in PowerShell, so a check
     # that calls one would print it and let the install through.
-    if (@(Get-Command _Safe_Pkg_Is_Global, _Safe_Pkg_Dir_Flag, _Safe_Pkg_Quote_Args, _Safe_Pkg_New_Temp_Dir -ErrorAction SilentlyContinue).Count -ne 4) {
+    if (@(Get-Command _Safe_Pkg_Is_Global, _Safe_Pkg_Dir_Flag, _Safe_Pkg_Quote_Args, _Safe_Pkg_New_Temp_Dir, _Safe_Pkg_Npmrc_Check -ErrorAction SilentlyContinue).Count -ne 5) {
         Write-Host "✗ safe-pnpm: _safe_pkg_shared.ps1 is missing or out of date; run safe-pnpm update." -ForegroundColor Red
         $global:LASTEXITCODE = 1
         throw 'safe-pnpm: command refused'
@@ -127,6 +127,7 @@ function global:npm {
         foreach ($f in @('package.json','package-lock.json','.npmrc')) {
             if (Test-Path $f) { Copy-Item $f $tmpDir }
         }
+        _Safe_Pkg_Npmrc_Check -TmpDir $tmpDir -Manager npm -Project (Get-Location).Path
 
         # Per-manager cache kept under /app so phase 2 resolves fully offline.
         $storeFlag = @('--cache','/app/.safe-store')

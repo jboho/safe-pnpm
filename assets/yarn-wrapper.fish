@@ -172,7 +172,7 @@ function yarn
     # An older _safe_pkg_prescan.fish lacks some of the checks below, and each
     # would then be an unknown command that lets the install through.
     if not functions -q _safe_pkg_prescan _safe_pkg_is_global _safe_pkg_dir_flag _safe_pkg_yarn_berry \
-            _safe_pkg_yarn_berry_root _safe_pkg_yarn_berry_check _safe_pkg_yarn_berry_run
+            _safe_pkg_yarn_berry_root _safe_pkg_yarn_berry_check _safe_pkg_yarn_berry_run _safe_pkg_npmrc_check
         echo "✗ safe-pnpm: _safe_pkg_prescan.fish is missing or out of date; run safe-pnpm update." >&2
         return 1
     end
@@ -267,6 +267,11 @@ function yarn
         if test -f $f
             cp $f $tmpdir/
         end
+    end
+
+    if not _safe_pkg_npmrc_check $tmpdir yarn (pwd)
+        _safe_pkg_untrack $tmpdir $snapdir
+        return 1
     end
 
     # Per-manager cache kept under /app so phase 2 resolves fully offline, and

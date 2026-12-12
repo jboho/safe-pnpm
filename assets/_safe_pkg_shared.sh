@@ -1480,6 +1480,36 @@ _safe_pkg_user_auth() {
   fi
 }
 
+# _safe_pkg_npmrc_check tmpdir manager project
+#   With a token in the environment, runs npmrc-check.js on the sandbox copies
+#   of the project's .npmrc, .yarnrc and pnpm-workspace.yaml: a registry,
+#   proxy or TLS setting the user's npmrc (the one _safe_pkg_user_auth reads)
+#   does not have, or a ${VAR}, could send the token elsewhere in phase 1.
+#   Prints the refusal and returns 1; a missing checker or an answer that is
+#   not "ok" refuses too. Yarn 2+ has its own check (_safe_pkg_yarn_net_check).
+_safe_pkg_npmrc_check() {
+  local tmpdir="$1" manager="$2" project="$3"
+  { [ -n "${NODE_AUTH_TOKEN:-}" ] || [ -n "${NPM_TOKEN:-}" ]; } || return 0
+  local checker="$HOME/.safe-pnpm/npmrc-check.js"
+  local src="${NPM_CONFIG_USERCONFIG:-${npm_config_userconfig:-$HOME/.npmrc}}"
+  if [ ! -f "$checker" ]; then
+    echo "✗ safe-pnpm: the registry settings check is not installed; run safe-pnpm update. Nothing was installed." >&2
+    return 1
+  fi
+  local out nl='
+'
+  if out="$(node "$checker" "$manager" "$tmpdir" "$project" "$src")"; then
+    [ "$out" = "ok" ] && return 0
+    case "$out" in
+      "refuse$nl"?*)
+        echo "✗ safe-pnpm: ${out#refuse"$nl"}" >&2
+        return 1 ;;
+    esac
+  fi
+  echo "✗ safe-pnpm: the registry settings check failed; run safe-pnpm update. Nothing was installed." >&2
+  return 1
+}
+
 # Under rootless Docker or Podman, container uid 0 maps to the invoking user
 # but any other uid maps to a subordinate uid, so files the container writes
 # into the bind-mounted sandbox could not be deleted by that user. There the
@@ -1837,6 +1867,9 @@ _safe_pkg_sandbox() {
     echo "✗ safe-pnpm: ${lockfile_setting}, so pnpm would keep a lockfile in each workspace member and there is no root lockfile to scan." >&2
     echo "  Set shared-workspace-lockfile=true (the default) and run the command again. To run it without the safety checks: $(_safe_pkg_bypass "$manager")$(printf ' %q' "$@")" >&2
     return 1
+  fi
+  if [ "$berry" != 1 ]; then
+    _safe_pkg_npmrc_check "$tmpdir" "$manager" "$workspace_root" || return 1
   fi
 
   local workdir="/app${rel_path:+/$rel_path}"

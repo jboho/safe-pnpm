@@ -20,7 +20,7 @@ function global:yarn {
     # apart (shared file out of date, unreadable file), count them, so the
     # checks below refuse them. A missing function is a non-terminating error
     # in PowerShell, so a check that calls one would print it and go on.
-    $shared = @(Get-Command _Safe_Pkg_Is_Global, _Safe_Pkg_Dir_Flag, _Safe_Pkg_Quote_Args, _Safe_Pkg_Yarn_Berry, _Safe_Pkg_Yarn_Berry_Root, _Safe_Pkg_Yarn_Berry_Check, _Safe_Pkg_Yarn_Berry_Run, _Safe_Pkg_New_Temp_Dir -ErrorAction Ignore).Count -eq 8
+    $shared = @(Get-Command _Safe_Pkg_Is_Global, _Safe_Pkg_Dir_Flag, _Safe_Pkg_Quote_Args, _Safe_Pkg_Yarn_Berry, _Safe_Pkg_Yarn_Berry_Root, _Safe_Pkg_Yarn_Berry_Check, _Safe_Pkg_Yarn_Berry_Run, _Safe_Pkg_New_Temp_Dir, _Safe_Pkg_Npmrc_Check -ErrorAction Ignore).Count -eq 9
     $berryRoot = $null
     $berryErr = ''
     if ($shared) {
@@ -236,6 +236,7 @@ function global:yarn {
         foreach ($f in @('package.json','yarn.lock','.yarnrc','.npmrc')) {
             if (Test-Path $f) { Copy-Item $f $tmpDir }
         }
+        _Safe_Pkg_Npmrc_Check -TmpDir $tmpDir -Manager yarn -Project (Get-Location).Path
 
         # Per-manager cache kept under /app so phase 2 resolves fully offline,
         # and the working directory pinned to the sandbox root, which overrides

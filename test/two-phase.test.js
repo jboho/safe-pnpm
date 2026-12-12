@@ -102,6 +102,10 @@ function runWrapper(manager, wrapperFile, opts = {}) {
     fs.writeFileSync(path.join(log, "phase1-lock"), opts.phase1Lock);
   }
   fs.mkdirSync(path.join(root, ".safe-pnpm"));
+  fs.copyFileSync(
+    path.join(ASSETS_DIR, "npmrc-check.js"),
+    path.join(root, ".safe-pnpm", "npmrc-check.js"),
+  );
   if (!opts.noLinkCheck) {
     fs.copyFileSync(
       path.join(ASSETS_DIR, "link-check.js"),
@@ -140,11 +144,12 @@ function runWrapper(manager, wrapperFile, opts = {}) {
       JSON.stringify({ name: "fixture", version: "1.0.0", private: true }),
   );
   // .npmrc mixes a credential line with ordinary config; only the credential
-  // must be stripped before the build phase.
+  // must be stripped before the build phase. The scope registry is the public
+  // one, so npmrc-check.js passes it with no ~/.npmrc.
   fs.writeFileSync(
     path.join(proj, ".npmrc"),
     [
-      "@acme:registry=https://registry.acme.example/",
+      "@acme:registry=https://registry.npmjs.org/",
       "//registry.acme.example/:_authToken=SECRET-TOKEN-VALUE",
       "node-linker=hoisted",
       "",

@@ -106,7 +106,7 @@ function pnpm
 
     # An older _safe_pkg_prescan.fish lacks some of the checks below, and each
     # would then be an unknown command that lets the install through.
-    if not functions -q _safe_pkg_prescan _safe_pkg_is_global _safe_pkg_dir_flag
+    if not functions -q _safe_pkg_prescan _safe_pkg_is_global _safe_pkg_dir_flag _safe_pkg_npmrc_check
         echo "✗ safe-pnpm: _safe_pkg_prescan.fish is missing or out of date; run safe-pnpm update." >&2
         return 1
     end
@@ -228,6 +228,11 @@ function pnpm
         else
             echo "✗ safe-pnpm: the shared-workspace-lockfile check failed; run safe-pnpm update." >&2
         end
+        _safe_pkg_untrack $tmpdir $snapdir
+        return 1
+    end
+
+    if not _safe_pkg_npmrc_check $tmpdir pnpm $workspace_root
         _safe_pkg_untrack $tmpdir $snapdir
         return 1
     end

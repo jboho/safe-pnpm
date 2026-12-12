@@ -503,6 +503,31 @@ function _safe_pkg_user_auth --argument tmpdir
     end
 end
 
+# With a token in the environment, refuses a registry, proxy or TLS setting in
+# the sandbox copies that the user's npmrc does not have, or a ${VAR}: phase 1
+# could send the token there. See _safe_pkg_npmrc_check in _safe_pkg_shared.sh.
+function _safe_pkg_npmrc_check --argument tmpdir manager project
+    test -n "$NODE_AUTH_TOKEN"; or test -n "$NPM_TOKEN"; or return 0
+    set -l checker "$HOME/.safe-pnpm/npmrc-check.js"
+    set -l src "$HOME/.npmrc"
+    test -n "$npm_config_userconfig"; and set src "$npm_config_userconfig"
+    test -n "$NPM_CONFIG_USERCONFIG"; and set src "$NPM_CONFIG_USERCONFIG"
+    if not test -f "$checker"
+        echo "✗ safe-pnpm: the registry settings check is not installed; run safe-pnpm update. Nothing was installed." >&2
+        return 1
+    end
+    set -l out (node "$checker" $manager $tmpdir $project "$src")
+    if test $status -eq 0
+        test "$out" = ok; and return 0
+        if test (count $out) -eq 2; and test "$out[1]" = refuse; and test -n "$out[2]"
+            echo "✗ safe-pnpm: $out[2]" >&2
+            return 1
+        end
+    end
+    echo "✗ safe-pnpm: the registry settings check failed; run safe-pnpm update. Nothing was installed." >&2
+    return 1
+end
+
 # The sandbox dirs hold a copy of .npmrc (registry token), so they must go away
 # on Ctrl-C or a kill as well as on a normal finish. Wrappers register their
 # dirs here; the handler below removes whatever is still registered. fish keeps

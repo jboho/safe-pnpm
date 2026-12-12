@@ -33,11 +33,55 @@ token that is set, and removes that copy before the build phase. Lines holding
 a literal token are never copied. If `NPM_CONFIG_USERCONFIG` points somewhere
 else, that file is read instead of `~/.npmrc`.
 
-The auth line can also sit in the project `.npmrc`, but pnpm 11 ignores it
-there ("environment variables are not expanded in repository-controlled
-registry credentials"), so the fetch reaches the registry with no token. npm
-and yarn still read it. You no longer need `SAFE_PNPM_FORWARD_TOKENS=1` (it is
-obsolete).
+Keep the auth line in `~/.npmrc`. With a token set, the wrapper refuses a
+`${NPM_TOKEN}` auth line in the project `.npmrc` unless `~/.npmrc` has the
+same line (see below), and pnpm 11 ignores one there anyway ("environment
+variables are not expanded in repository-controlled registry credentials").
+You no longer need `SAFE_PNPM_FORWARD_TOKENS=1` (it is obsolete).
+
+## What the wrapper checks first
+
+The fetch phase has your token, and npm, pnpm and Yarn 1 read registry and
+network settings from the project. So when `NPM_TOKEN` or `NODE_AUTH_TOKEN` is
+set, the wrapper reads the project's `.npmrc` (plus `pnpm-workspace.yaml` for
+pnpm and `.yarnrc` for Yarn 1) before the fetch, and refuses to install when
+the project:
+
+- sets a registry (`registry`, `@scope:registry`, and in
+  `pnpm-workspace.yaml` also `registries`, `namedRegistries` and
+  `pnprServer`) that is none of these:
+  - `https://registry.npmjs.org/` or `https://registry.yarnpkg.com/`
+  - a `registry` or `@scope:registry` value in your `~/.npmrc`
+  - an `https://` URL at the host and port of an `_authToken` or `_auth` line
+    in your `~/.npmrc`, at or under that line's path. npm already sends that
+    token there. Plain `http://` to the same host is refused, because the
+    token would cross the network unencrypted.
+- sets a proxy or certificate setting (`proxy`, `http-proxy`, `https-proxy`,
+  `strict-ssl`, `ca`, `cafile`, or a `//host/:` form of one) to a value your
+  `~/.npmrc` does not have. `strict-ssl=true` always passes.
+- uses `${...}` on a setting line of its `.npmrc` (unless `~/.npmrc` has the
+  identical line), or on any line of `pnpm-workspace.yaml`. The package
+  manager fills in environment variables there, so a project could put the
+  token into a URL or a file name.
+- sets `configByUri` in `pnpm-workspace.yaml`.
+- has a line the check cannot read the way the package manager does, such as
+  a backslash or a control character, an ini `[section]` in `.npmrc`, an
+  indented or comma-joined key in `.yarnrc`, or in `pnpm-workspace.yaml` a
+  quoted or indented top-level key, or a registry, proxy or certificate
+  setting written as anything but one-line `key: value`.
+
+`~/.npmrc` here means the file `NPM_CONFIG_USERCONFIG` names, when it is set.
+The refusal names the file and the setting, and the line to add to `~/.npmrc`
+if you trust the server. URLs compare without case in the scheme and host,
+without a `user:password@` part, and without trailing slashes. A project
+`.npmrc` that is the same file as `~/.npmrc` (a project in your home folder)
+is not checked. Without a token in the environment the fetch phase has no
+credential of yours, and nothing is checked. Yarn 2+ projects get their own
+checks of `.yarnrc.yml` instead; see [security.md](./security.md).
+
+The check is `~/.safe-pnpm/npmrc-check.js`, run with your `node`. If it is
+missing, or answers anything but a clear yes or no, the install is refused;
+`safe-pnpm update` reinstalls it.
 
 ## What the token can and cannot reach
 
