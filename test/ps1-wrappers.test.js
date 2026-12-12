@@ -41,13 +41,18 @@ after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 // pkg is the project's package.json text. win installs pnpm-arch.js and makes
 // _Safe_Pkg_Host_Platform act as on a Windows x64 host. phase1 is sh the stub
 // runs in phase 1, with $src = the /app mount. homeNpmrc is the user's
-// ~/.npmrc.
-function runPs1(manager, { env = {}, emptyId = false, noId = false, dockerInfo, auditRc = 0, pkg, win = false, phase1 = "", homeNpmrc } = {}) {
+// ~/.npmrc. args replaces `install`. tmpdir is a folder under /w/tmpdirs to
+// use as TMPDIR. noDocker leaves docker off PATH.
+function runPs1(manager, { env = {}, emptyId = false, noId = false, dockerInfo, auditRc = 0, pkg, win = false, phase1 = "", homeNpmrc, args = ["install"], tmpdir, noDocker = false } = {}) {
   const root = fs.mkdtempSync(path.join(tmp, `${manager}-`));
   const bin = path.join(root, "bin");
   const proj = path.join(root, "proj");
   const safe = path.join(root, "home", ".safe-pnpm");
   for (const d of [bin, proj, safe]) fs.mkdirSync(d, { recursive: true });
+  if (tmpdir) {
+    fs.mkdirSync(path.join(root, "tmpdirs", tmpdir), { recursive: true });
+    env = { ...env, TMPDIR: `/w/tmpdirs/${tmpdir}/` };
+  }
   const assets = ["_safe_pkg_shared.ps1", `${manager}-wrapper.ps1`, "link-check.js"];
   if (win) assets.push("pnpm-arch.js");
   for (const f of assets) {
@@ -56,7 +61,7 @@ function runPs1(manager, { env = {}, emptyId = false, noId = false, dockerInfo, 
   // A scanner that always reports clean, so SAFE_PNPM_STRICT=1 (which also
   // blocks a scan that could not run) reaches the audit under test.
   fs.writeFileSync(path.join(safe, "malware-scan.js"), 'console.log("clean");\n');
-  fs.writeFileSync(
+  if (!noDocker) fs.writeFileSync(
     path.join(bin, "docker"),
     [
       "#!/bin/sh",
@@ -73,11 +78,13 @@ function runPs1(manager, { env = {}, emptyId = false, noId = false, dockerInfo, 
     ].join("\n"),
     { mode: 0o755 },
   );
-  // Stands in for `<manager> audit`; logs where it ran and what lockfile it saw.
+  // Stands in for the host `<manager>` (the audit, or a command the wrapper
+  // passes through); logs its args, where it ran and what lockfile it saw.
   fs.writeFileSync(
     path.join(bin, manager),
     [
       "#!/bin/sh",
+      'echo "HOST $*" >> /w/events.log',
       'echo "AUDIT cwd=$PWD" >> /w/events.log',
       `cat ${LOCKFILES[manager]} >> /w/events.log 2>/dev/null`,
       "echo >> /w/events.log",
@@ -108,7 +115,8 @@ function runPs1(manager, { env = {}, emptyId = false, noId = false, dockerInfo, 
   const winSetup = win
     ? "$hp = (Get-Item function:_Safe_Pkg_Host_Platform).ScriptBlock; function global:_Safe_Pkg_Host_Platform { param($Manager, $TmpDir, $Saved) & $hp -Manager $Manager -TmpDir $TmpDir -Saved $Saved -Os win32 -Cpu x64 };"
     : "";
-  const script = `${pathSetup} . "$HOME/.safe-pnpm/${manager}-wrapper.ps1"; ${winSetup} Set-Location /w/proj; try { ${manager} install } catch { "THROWN: $($_.Exception.Message)" }; "RC=$LASTEXITCODE"`;
+  const argList = args.map((a) => `'${a.replaceAll("'", "''")}'`).join(",");
+  const script = `${pathSetup} . "$HOME/.safe-pnpm/${manager}-wrapper.ps1"; ${winSetup} Set-Location /w/proj; $a = @(${argList}); try { ${manager} @a } catch { "THROWN: $($_.Exception.Message)" }; "RC=$LASTEXITCODE"`;
   const r = spawnSync(
     "docker",
     [
@@ -327,4 +335,114 @@ test("ps1 npm: no qualifying ~/.npmrc line leaves the fetch phase unchanged", { 
   assert.match(out, /RC=0/);
   assert.equal(read("run1.home"), "");
   assert.ok(!runs[0].includes("NPM_CONFIG_USERCONFIG"), runs[0]);
+});
+
+// Bash compares these words exactly, so only the lowercase spellings run the
+// host yarn; any other spelling is a bare `yarn`, which installs.
+for (const flag of ["-V", "--VERSION", "-H", "--HELP"]) {
+  test(`ps1 yarn: a bare yarn ${flag} runs in the sandbox, as in bash`, { skip }, () => {
+    const { out, runs, read } = runPs1("yarn", { args: [flag] });
+    assert.equal(runs.length, 2, out);
+    assert.ok(` ${runs[0]} `.includes(` yarn ${flag} `), runs[0]);
+    assert.doesNotMatch(read("events.log"), new RegExp(`^HOST ${flag}$`, "m"));
+  });
+}
+
+test("ps1 yarn: a bare yarn -v runs the host yarn", { skip }, () => {
+  const { out, runs, read } = runPs1("yarn", { args: ["-v"] });
+  assert.equal(runs.length, 0, out);
+  assert.match(read("events.log"), /^HOST -v$/m);
+});
+
+for (const manager of ["npm", "pnpm", "yarn"]) {
+  // Kept, as in bash: yarn passes it on, and npm and pnpm refuse it the way
+  // _safe_pkg_dir_flag refuses any letters-only flag with a capital C.
+  test(`ps1 ${manager}: only a lowercase --socket is taken as safe-pnpm's flag`, { skip }, () => {
+    const { out, runs } = runPs1(manager, { args: ["install", "--SOCKET"] });
+    assert.doesNotMatch(out, /Socket scan requested/);
+    if (manager === "yarn") {
+      assert.equal(runs.length, 2, out);
+      assert.ok(` ${runs[0]} `.includes(" --SOCKET "), runs[0]);
+    } else {
+      assert.equal(runs.length, 0, out);
+      assert.match(out, /--SOCKET is not supported through the wrapper/, out);
+      assert.match(out, /RC=1/, out);
+    }
+  });
+
+  test(`ps1 ${manager}: with no docker on PATH the install is refused like a stopped daemon`, { skip }, () => {
+    const { out, proj } = runPs1(manager, { noDocker: true });
+    assert.match(out, /Docker not running and no TTY/, out);
+    assert.match(out, /RC=1/, out);
+    assert.doesNotMatch(out, /is not recognized|CommandNotFound/, out);
+    assert.ok(!fs.existsSync(path.join(proj, "node_modules")), "nothing copied back");
+  });
+
+  // Characters PowerShell's -Path reads as a wildcard.
+  for (const dir of ["t*", "t?q", "t[x]"]) {
+    test(`ps1 ${manager}: with TMPDIR ${dir} the install, the audit and the cleanup work`, { skip }, () => {
+      const { out, runs, proj, root, read } = runPs1(manager, { tmpdir: dir });
+      assert.match(out, /RC=0/, out);
+      assert.equal(runs.length, 2, out);
+      assert.ok(runs[0].includes(` -v /w/tmpdirs/${dir}/`), runs[0]);
+      assert.match(read("events.log"), /resolved-by-phase-1/, "the audit saw the post-fetch lockfile");
+      assert.ok(fs.existsSync(path.join(proj, "node_modules", "dep", "index.js")), "copy-back ran");
+      assert.deepEqual(fs.readdirSync(path.join(root, "tmpdirs", dir)), []);
+    });
+  }
+}
+
+test("ps1: with TMPDIR t[x] the Socket scan reads its output and leaves no temp file", { skip }, () => {
+  const root = fs.mkdtempSync(path.join(tmp, "socket-"));
+  const safe = path.join(root, "home", ".safe-pnpm");
+  fs.mkdirSync(safe, { recursive: true });
+  fs.mkdirSync(path.join(root, "tmpdirs", "t[x]"), { recursive: true });
+  fs.copyFileSync(path.join(ASSETS, "_safe_pkg_shared.ps1"), path.join(safe, "_safe_pkg_shared.ps1"));
+  fs.writeFileSync(path.join(safe, "socket"), "#!/bin/sh\necho SOCKET-REPORT\n", { mode: 0o755 });
+  fs.writeFileSync(
+    path.join(safe, "socket-classify.js"),
+    'require("node:fs").copyFileSync(process.argv[2], "/w/seen.txt");\n',
+  );
+  const r = spawnSync(
+    "docker",
+    [
+      "run", "--rm", "--platform", "linux/amd64",
+      "--user", `${process.getuid()}:${process.getgid()}`,
+      "-e", "HOME=/w/home", "-e", "TMPDIR=/w/tmpdirs/t[x]/",
+      "-v", `${root}:/w`,
+      IMAGE, "pwsh", "-NoProfile", "-Command",
+      '. "$HOME/.safe-pnpm/_safe_pkg_shared.ps1"; Set-Location /w; "OK=$(_Safe_Pkg_Socket_Scan)"',
+    ],
+    { encoding: "utf8" },
+  );
+  const out = r.stdout + r.stderr;
+  assert.match(out, /OK=True/, out);
+  assert.match(fs.readFileSync(path.join(root, "seen.txt"), "utf8"), /SOCKET-REPORT/);
+  assert.deepEqual(fs.readdirSync(path.join(root, "tmpdirs", "t[x]")), []);
+});
+
+test("ps1: with a [ in HOME the malware and Socket scans still find their programs", { skip }, () => {
+  const root = fs.mkdtempSync(path.join(tmp, "home-"));
+  const safe = path.join(root, "h[x]", ".safe-pnpm");
+  fs.mkdirSync(safe, { recursive: true });
+  fs.copyFileSync(path.join(ASSETS, "_safe_pkg_shared.ps1"), path.join(safe, "_safe_pkg_shared.ps1"));
+  fs.writeFileSync(path.join(safe, "malware-scan.js"), 'console.log("clean");\n');
+  fs.writeFileSync(path.join(safe, "socket"), "#!/bin/sh\necho SOCKET-REPORT\n", { mode: 0o755 });
+  fs.writeFileSync(path.join(safe, "socket-classify.js"), "");
+  const r = spawnSync(
+    "docker",
+    [
+      "run", "--rm", "--platform", "linux/amd64",
+      "--user", `${process.getuid()}:${process.getgid()}`,
+      "-e", "HOME=/w/h[x]",
+      "-v", `${root}:/w`,
+      IMAGE, "pwsh", "-NoProfile", "-Command",
+      '. "$HOME/.safe-pnpm/_safe_pkg_shared.ps1"; Set-Location /w; "MALWARE=$(_Safe_Pkg_Malware_Scan /w/none.lock)"; "SOCKET=$(_Safe_Pkg_Socket_Scan)"',
+    ],
+    { encoding: "utf8" },
+  );
+  const out = r.stdout + r.stderr;
+  assert.doesNotMatch(out, /not installed/, out);
+  assert.match(out, /MALWARE=True/, out);
+  assert.match(out, /SOCKET=True/, out);
 });

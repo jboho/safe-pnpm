@@ -52,12 +52,12 @@ function global:npm {
     }
 
     # Extract the safe-pnpm-only --socket flag so it never reaches npm.
-    $socketFlag = $args -contains '--socket'
-    $passArgs = @($args | Where-Object { $_ -ne '--socket' })
+    $socketFlag = $args -ccontains '--socket'
+    $passArgs = @($args | Where-Object { $_ -cne '--socket' })
 
     # A missing function is a non-terminating error in PowerShell, so a check
     # that calls one would print it and let the install through.
-    if (@(Get-Command _Safe_Pkg_Is_Global, _Safe_Pkg_Dir_Flag, _Safe_Pkg_Quote_Args -ErrorAction SilentlyContinue).Count -ne 3) {
+    if (@(Get-Command _Safe_Pkg_Is_Global, _Safe_Pkg_Dir_Flag, _Safe_Pkg_Quote_Args, _Safe_Pkg_New_Temp_Dir -ErrorAction SilentlyContinue).Count -ne 4) {
         Write-Host "✗ safe-pnpm: _safe_pkg_shared.ps1 is missing or out of date; run safe-pnpm update." -ForegroundColor Red
         $global:LASTEXITCODE = 1
         throw 'safe-pnpm: command refused'
@@ -91,8 +91,14 @@ function global:npm {
 
     if (-not (_Safe_Pkg_Prescan -Manager npm -Lockfile 'package-lock.json' -Socket:$socketFlag)) { $global:LASTEXITCODE = 1; throw 'safe-pnpm: command refused' }
 
-    docker info 2>$null | Out-Null
-    if ($LASTEXITCODE -ne 0) {
+    # A missing docker is a CommandNotFound error that leaves $LASTEXITCODE
+    # as it was, so it counts as not running only when looked up first.
+    $dockerUp = [bool](Get-Command docker -ErrorAction Ignore)
+    if ($dockerUp) {
+        docker info 2>$null | Out-Null
+        $dockerUp = $LASTEXITCODE -eq 0
+    }
+    if (-not $dockerUp) {
         _Safe_Pkg_Native_Fallback -Manager npm -PassArgs $passArgs
         return
     }
@@ -103,17 +109,17 @@ function global:npm {
         throw 'safe-pnpm: command refused'
     }
 
-    $tmpDir = New-TemporaryFile | ForEach-Object { Remove-Item $_ -Force; New-Item -Type Directory $_ }
+    $tmpDir = _Safe_Pkg_New_Temp_Dir
     # Host-only, never mounted into a container: the post-fetch manifest
     # snapshots that copy-back reads from.
-    $snapDir = New-TemporaryFile | ForEach-Object { Remove-Item $_ -Force; New-Item -Type Directory $_ }
+    $snapDir = _Safe_Pkg_New_Temp_Dir
 
     # tmpDir holds a copy of .npmrc (registry token); remove both dirs even if the
     # run is interrupted with Ctrl-C.
     try {
 
         foreach ($f in @('package.json','package-lock.json','.npmrc')) {
-            if (Test-Path $f) { Copy-Item $f $tmpDir.FullName }
+            if (Test-Path $f) { Copy-Item $f $tmpDir }
         }
 
         # Per-manager cache kept under /app so phase 2 resolves fully offline.
@@ -124,53 +130,53 @@ function global:npm {
         $tokenEnv = @()
         if ($env:NODE_AUTH_TOKEN) { $tokenEnv += @('-e','NODE_AUTH_TOKEN') }
         if ($env:NPM_TOKEN)       { $tokenEnv += @('-e','NPM_TOKEN') }
-        $tokenEnv += @(_Safe_Pkg_User_Auth -TmpDir $tmpDir.FullName)
+        $tokenEnv += @(_Safe_Pkg_User_Auth -TmpDir $tmpDir)
 
         # Phase 1: fetch (network on, token available, scripts disabled).
-        $p1 = @('run','--rm','--cap-drop','ALL') + (_Safe_Pkg_Hardening) + $userFlags + @('-v',"$($tmpDir.FullName):/app",'-w','/app') +
+        $p1 = @('run','--rm','--cap-drop','ALL') + (_Safe_Pkg_Hardening) + $userFlags + @('-v',"$($tmpDir):/app",'-w','/app') +
             $tokenEnv + @('safe-pnpm:latest','npm') + $passArgs + @('--ignore-scripts') + $storeFlag
         & docker @p1
         $rc = $LASTEXITCODE
 
         # Known-malware check on the tree phase 1 resolved, before any package
         # code runs. A hit discards the sandbox: nothing is built or copied back.
-        if ($rc -eq 0 -and -not (_Safe_Pkg_Malware_Scan (Join-Path $tmpDir.FullName 'package-lock.json'))) { $rc = 1 }
+        if ($rc -eq 0 -and -not (_Safe_Pkg_Malware_Scan (Join-Path $tmpDir 'package-lock.json'))) { $rc = 1 }
 
         if ($rc -eq 0) {
             $manifests = @('package.json','package-lock.json')
-            _Safe_Pkg_Copy_Files -From $tmpDir.FullName -To $snapDir.FullName -RelPaths $manifests
+            _Safe_Pkg_Copy_Files -From $tmpDir -To $snapDir -RelPaths $manifests
 
             # CVE audit on the resolved tree, after the snapshot and before any
             # build script. A block discards the sandbox like a malware hit does.
-            if (-not (_Safe_Pkg_Audit npm 'package-lock.json' $snapDir.FullName $tmpDir.FullName)) { $rc = 1 }
+            if (-not (_Safe_Pkg_Audit npm 'package-lock.json' $snapDir $tmpDir)) { $rc = 1 }
         }
 
         if ($rc -eq 0 -and $passArgs[0] -notin @('uninstall','un')) {
-            if (-not (_Safe_Pkg_Npm_Host_Builds -TmpDir $tmpDir.FullName -Hardening (_Safe_Pkg_Hardening) -UserFlags $userFlags -TokenEnv $tokenEnv)) { $rc = 1 }
+            if (-not (_Safe_Pkg_Npm_Host_Builds -TmpDir $tmpDir -Hardening (_Safe_Pkg_Hardening) -UserFlags $userFlags -TokenEnv $tokenEnv)) { $rc = 1 }
         }
 
         if ($rc -eq 0) {
             # Strip registry credentials before any build script can run.
-            _Safe_Pkg_Strip_NpmrcAuth (Join-Path $tmpDir.FullName '.npmrc')
-            _Safe_Pkg_Strip_NpmrcAuth (Join-Path $tmpDir.FullName '.yarnrc')
-            Remove-Item -LiteralPath (Join-Path $tmpDir.FullName '.safe-home/.npmrc') -Force -ErrorAction SilentlyContinue
+            _Safe_Pkg_Strip_NpmrcAuth (Join-Path $tmpDir '.npmrc')
+            _Safe_Pkg_Strip_NpmrcAuth (Join-Path $tmpDir '.yarnrc')
+            Remove-Item -LiteralPath (Join-Path $tmpDir '.safe-home/.npmrc') -Force -ErrorAction SilentlyContinue
 
             $netFlag = @('--network','none')
             if ($env:SAFE_PNPM_BUILD_NETWORK -eq '1') { $netFlag = @() }
 
             # Phase 2: build (no token, no .npmrc auth, network off by default).
             $p2 = @('run','--rm','--cap-drop','ALL') + (_Safe_Pkg_Hardening) + $userFlags + $netFlag +
-                @('-v',"$($tmpDir.FullName):/app",'-w','/app','safe-pnpm:latest','npm','rebuild') + $storeFlag
+                @('-v',"$($tmpDir):/app",'-w','/app','safe-pnpm:latest','npm','rebuild') + $storeFlag
             & docker @p2
             $rc = $LASTEXITCODE
 
-            if (-not (_Safe_Pkg_Copy_Modules -Base $tmpDir.FullName -Rel 'node_modules' -DestRoot (Get-Location).Path)) { $rc = 1 }
-            _Safe_Pkg_Copy_Files -From $snapDir.FullName -To (Get-Location).Path -RelPaths $manifests
+            if (-not (_Safe_Pkg_Copy_Modules -Base $tmpDir -Rel 'node_modules' -DestRoot (Get-Location).Path)) { $rc = 1 }
+            _Safe_Pkg_Copy_Files -From $snapDir -To (Get-Location).Path -RelPaths $manifests
         }
 
         $global:LASTEXITCODE = $rc
     } finally {
-        Remove-Item -Recurse -Force $tmpDir.FullName, $snapDir.FullName -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $tmpDir, $snapDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
