@@ -116,7 +116,9 @@ function _Safe_Pkg_Audit {
         Push-Location -LiteralPath $auditDir
         try {
             # A redirect (*> file) reads its path as a wildcard and, when that
-            # fails, skips the command and keeps the old $LASTEXITCODE.
+            # fails, skips the command. A program that fails to start also
+            # keeps the old $LASTEXITCODE, so the code is preset.
+            $global:LASTEXITCODE = 1
             switch ($Manager) {
                 'pnpm' { & $mgr audit --audit-level moderate --config.ignore-pnpmfile=true *>&1 | Out-File -LiteralPath $auditOut }
                 'npm'  { & $mgr audit --audit-level moderate *>&1 | Out-File -LiteralPath $auditOut }

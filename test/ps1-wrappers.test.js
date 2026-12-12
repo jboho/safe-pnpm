@@ -42,8 +42,11 @@ after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 // _Safe_Pkg_Host_Platform act as on a Windows x64 host. phase1 is sh the stub
 // runs in phase 1, with $src = the /app mount. homeNpmrc is the user's
 // ~/.npmrc. args replaces `install`. tmpdir is a folder under /w/tmpdirs to
-// use as TMPDIR. noDocker leaves docker off PATH.
-function runPs1(manager, { env = {}, emptyId = false, noId = false, dockerInfo, auditRc = 0, pkg, win = false, phase1 = "", homeNpmrc, args = ["install"], tmpdir, noDocker = false } = {}) {
+// use as TMPDIR. noDocker leaves docker off PATH. brokenDocker and
+// brokenHost put a docker or host <manager> on PATH that cannot start.
+// bare calls the wrapper as a plain session would: after a command that
+// succeeded, with no try around it. projFiles adds files to the project.
+function runPs1(manager, { env = {}, emptyId = false, noId = false, dockerInfo, auditRc = 0, pkg, win = false, phase1 = "", homeNpmrc, args = ["install"], tmpdir, noDocker = false, brokenDocker = false, brokenHost = false, bare = false, projFiles = {} } = {}) {
   const root = fs.mkdtempSync(path.join(tmp, `${manager}-`));
   const bin = path.join(root, "bin");
   const proj = path.join(root, "proj");
@@ -78,6 +81,8 @@ function runPs1(manager, { env = {}, emptyId = false, noId = false, dockerInfo, 
     ].join("\n"),
     { mode: 0o755 },
   );
+  const cannotStart = "#!/nonexistent/sh\n";
+  if (brokenDocker) fs.writeFileSync(path.join(bin, "docker"), cannotStart, { mode: 0o755 });
   // Stands in for the host `<manager>` (the audit, or a command the wrapper
   // passes through); logs its args, where it ran and what lockfile it saw.
   fs.writeFileSync(
@@ -94,6 +99,7 @@ function runPs1(manager, { env = {}, emptyId = false, noId = false, dockerInfo, 
     ].join("\n"),
     { mode: 0o755 },
   );
+  if (brokenHost) fs.writeFileSync(path.join(bin, manager), cannotStart, { mode: 0o755 });
   if (emptyId) {
     fs.writeFileSync(path.join(bin, "id"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   }
@@ -108,6 +114,10 @@ function runPs1(manager, { env = {}, emptyId = false, noId = false, dockerInfo, 
   if (homeNpmrc !== undefined) {
     fs.writeFileSync(path.join(root, "home", ".npmrc"), homeNpmrc);
   }
+  for (const [rel, text] of Object.entries(projFiles)) {
+    fs.mkdirSync(path.dirname(path.join(proj, rel)), { recursive: true });
+    fs.writeFileSync(path.join(proj, rel), text);
+  }
   const envArgs = Object.entries(env).flatMap(([k, v]) => ["-e", `${k}=${v}`]);
   const pathSetup = noId
     ? "$env:PATH = '/w/bin';"
@@ -116,7 +126,10 @@ function runPs1(manager, { env = {}, emptyId = false, noId = false, dockerInfo, 
     ? "$hp = (Get-Item function:_Safe_Pkg_Host_Platform).ScriptBlock; function global:_Safe_Pkg_Host_Platform { param($Manager, $TmpDir, $Saved) & $hp -Manager $Manager -TmpDir $TmpDir -Saved $Saved -Os win32 -Cpu x64 };"
     : "";
   const argList = args.map((a) => `'${a.replaceAll("'", "''")}'`).join(",");
-  const script = `${pathSetup} . "$HOME/.safe-pnpm/${manager}-wrapper.ps1"; ${winSetup} Set-Location /w/proj; $a = @(${argList}); try { ${manager} @a } catch { "THROWN: $($_.Exception.Message)" }; "RC=$LASTEXITCODE"`;
+  const call = bare
+    ? `& /bin/true; ${manager} @a`
+    : `try { ${manager} @a } catch { "THROWN: $($_.Exception.Message)" }`;
+  const script = `${pathSetup} . "$HOME/.safe-pnpm/${manager}-wrapper.ps1"; ${winSetup} Set-Location /w/proj; $a = @(${argList}); ${call}; "RC=$LASTEXITCODE"`;
   const r = spawnSync(
     "docker",
     [
@@ -138,7 +151,7 @@ function runPs1(manager, { env = {}, emptyId = false, noId = false, dockerInfo, 
   const runs = read("docker.log")
     .split("\n")
     .filter((l) => l.startsWith("run"));
-  return { root, proj, safe, bin, out: r.stdout + r.stderr, runs, read };
+  return { root, proj, safe, bin, out: r.stdout + r.stderr, status: r.status, runs, read };
 }
 
 for (const manager of ["npm", "pnpm", "yarn"]) {
@@ -306,9 +319,10 @@ test("ps1 pnpm: a failed supportedArchitectures restore blocks copy-back", { ski
 });
 
 // See the ~/.npmrc tests in two-phase.test.js.
-for (const manager of ["npm", "pnpm", "yarn"]) {
-  test(`ps1 ${manager}: ~/.npmrc auth lines for a forwarded token reach phase 1 only`, { skip }, () => {
+for (const [manager, tmpdir] of ["npm", "pnpm", "yarn"].flatMap((m) => [[m], [m, "t[x]"]])) {
+  test(`ps1 ${manager}: ~/.npmrc auth lines for a forwarded token reach phase 1 only${tmpdir ? ` (TMPDIR ${tmpdir})` : ""}`, { skip }, () => {
     const { out, runs, read } = runPs1(manager, {
+      tmpdir,
       env: { NODE_AUTH_TOKEN: "SECRET-TOKEN-VALUE" },
       homeNpmrc: [
         "@acme:registry=https://registry.acme.example/",
@@ -378,6 +392,28 @@ for (const manager of ["npm", "pnpm", "yarn"]) {
     assert.ok(!fs.existsSync(path.join(proj, "node_modules")), "nothing copied back");
   });
 
+  // A program that fails to start leaves $LASTEXITCODE as the last command
+  // set it, which reads as success.
+  for (const bare of [true, false]) {
+    test(`ps1 ${manager}: a docker on PATH that cannot start is refused like a stopped daemon (${bare ? "no try" : "inside a try"})`, { skip }, () => {
+      const { out, status } = runPs1(manager, { brokenDocker: true, bare });
+      assert.match(out, /Docker not running and no TTY/, out);
+      assert.doesNotMatch(out, /RC=0|failed to run/, out);
+      // An uncaught refusal ends pwsh before the RC line.
+      if (bare) assert.notEqual(status, 0, out);
+      else assert.match(out, /RC=1/, out);
+    });
+  }
+
+  test(`ps1 ${manager}: an audit that cannot start stops the install with exit code 1`, { skip }, () => {
+    const { out, runs, proj, root } = runPs1(manager, { brokenHost: true, bare: true, tmpdir: "t" });
+    assert.match(out, new RegExp(`Program '${manager}' failed to run`), out);
+    assert.match(out, /RC=1/, out);
+    assert.equal(runs.length, 1, "only the fetch container started");
+    assert.ok(!fs.existsSync(path.join(proj, "node_modules")), "nothing copied back");
+    assert.deepEqual(fs.readdirSync(path.join(root, "tmpdirs", "t")), []);
+  });
+
   // Characters PowerShell's -Path reads as a wildcard.
   for (const dir of ["t*", "t?q", "t[x]"]) {
     test(`ps1 ${manager}: with TMPDIR ${dir} the install, the audit and the cleanup work`, { skip }, () => {
@@ -385,12 +421,28 @@ for (const manager of ["npm", "pnpm", "yarn"]) {
       assert.match(out, /RC=0/, out);
       assert.equal(runs.length, 2, out);
       assert.ok(runs[0].includes(` -v /w/tmpdirs/${dir}/`), runs[0]);
+      assert.match(read("run1.pkg"), /"name":"x"/, "the manifest reached the sandbox");
       assert.match(read("events.log"), /resolved-by-phase-1/, "the audit saw the post-fetch lockfile");
       assert.ok(fs.existsSync(path.join(proj, "node_modules", "dep", "index.js")), "copy-back ran");
       assert.deepEqual(fs.readdirSync(path.join(root, "tmpdirs", dir)), []);
     });
   }
 }
+
+test("ps1 pnpm: with TMPDIR t[x] a workspace member reaches the sandbox", { skip }, () => {
+  const { out, runs, root, read } = runPs1("pnpm", {
+    tmpdir: "t[x]",
+    projFiles: {
+      "pnpm-workspace.yaml": "packages:\n  - packages/*\n",
+      "packages/a/package.json": '{"name":"member-a"}',
+    },
+    phase1: 'cp "$src/packages/a/package.json" /w/member.pkg;',
+  });
+  assert.match(out, /RC=0/, out);
+  assert.equal(runs.length, 2, out);
+  assert.equal(read("member.pkg"), '{"name":"member-a"}');
+  assert.deepEqual(fs.readdirSync(path.join(root, "tmpdirs", "t[x]")), []);
+});
 
 test("ps1: with TMPDIR t[x] the Socket scan reads its output and leaves no temp file", { skip }, () => {
   const root = fs.mkdtempSync(path.join(tmp, "socket-"));

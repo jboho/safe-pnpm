@@ -91,12 +91,18 @@ function global:npm {
 
     if (-not (_Safe_Pkg_Prescan -Manager npm -Lockfile 'package-lock.json' -Socket:$socketFlag)) { $global:LASTEXITCODE = 1; throw 'safe-pnpm: command refused' }
 
-    # A missing docker is a CommandNotFound error that leaves $LASTEXITCODE
-    # as it was, so it counts as not running only when looked up first.
+    # A docker that is missing or fails to start leaves $LASTEXITCODE as the
+    # last command set it, so it is looked up first and the code preset. The
+    # catch keeps a start failure out of a caller's try (path-shim.ps1).
     $dockerUp = [bool](Get-Command docker -ErrorAction Ignore)
     if ($dockerUp) {
-        docker info 2>$null | Out-Null
-        $dockerUp = $LASTEXITCODE -eq 0
+        $global:LASTEXITCODE = 1
+        try {
+            docker info 2>$null | Out-Null
+            $dockerUp = $LASTEXITCODE -eq 0
+        } catch {
+            $dockerUp = $false
+        }
     }
     if (-not $dockerUp) {
         _Safe_Pkg_Native_Fallback -Manager npm -PassArgs $passArgs
