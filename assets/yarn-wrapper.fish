@@ -21,14 +21,15 @@ function yarn
     or return 1
 
     # Walk the non-flag words: an install word or alias is the subcommand, and
-    # a known non-install command means native. The value of a listed flag or a
-    # directory flag is skipped, unless it is an install word or a flag. Any
+    # a known non-install command means native. The value of a listed flag or
+    # a directory flag is skipped, unless it is an install word or a flag. Any
     # other word is a package script yarn runs (native), unless it follows an
     # unlisted flag and an install word comes later: then it may be the flag's
-    # value, and the command is refused. yarn's `workspace NAME` and Yarn 2+ `workspaces foreach` lead to the
-    # command after them, matched exactly as yarn does. --socket is the
-    # wrapper's own flag and is skipped. See _safe_pkg_subcmd in
-    # _safe_pkg_shared.sh.
+    # value, and the command is refused. yarn's `workspace NAME` and Yarn 2+
+    # `workspaces foreach` lead to the command after them and are matched
+    # exactly, as yarn does; right after an unlisted flag, `workspace` may be
+    # that flag's value too. --socket is the wrapper's own flag and is
+    # skipped. See _safe_pkg_subcmd in _safe_pkg_shared.sh.
     set -l install_cmds install add remove upgrade upgrade-interactive
     # Yarn 2+ also installs with up, dedupe and rebuild, and as a side effect
     # with link, unlink, version, set resolution and pack --install-if-needed
@@ -110,11 +111,12 @@ function yarn
                 continue
             end
             set ws 0
+            if test $berry -eq 1; and test "$a" = workspaces
+                set ws 1
+                continue
+            end
             if test $berry -eq 1
                 switch $n
-                    case workspaces
-                        set ws 1
-                        continue
                     case link unlink
                         set subcmd $n
                         break
@@ -134,6 +136,7 @@ function yarn
                 break
             else if test "$a" = workspace
                 # The workspace's name is skipped like a flag's value.
+                test $pf -eq 1; and set amb 1
                 set skip 1
             else if test $pf -eq 1
                 set amb 1

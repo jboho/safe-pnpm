@@ -106,9 +106,10 @@ _safe_pkg_valueflags() {
 #   `ambiguous`, which _safe_pkg_dispatch refuses. yarn's `workspace NAME` and
 #   Yarn 2+ `workspaces foreach`, and pnpm's `recursive` (`multi`, `m`) and
 #   `with VERSION`, come before the command they run; yarn and pnpm match
-#   command names exactly, so these are compared before lowercasing.
-#   The wrapper's own `--socket` is skipped: _safe_pkg_dispatch removes it
-#   before the manager sees the rest.
+#   command names exactly, so these are compared before lowercasing. Right
+#   after an unlisted flag, `workspace` and `with` may be its value too.
+#   For yarn and pnpm the wrapper's own `--socket` is skipped:
+#   _safe_pkg_dispatch removes it before the manager sees the rest.
 _safe_pkg_subcmd() {
   local manager="$1" install native valueflags a f n inst skip=0 seen=0 g=0 berry=0 ws=0 pend="" uf=0 pf amb=0
   shift
@@ -132,7 +133,9 @@ _safe_pkg_subcmd() {
   valueflags=" $(_safe_pkg_valueflags "$manager") "
   for a in "$@"; do
     case "$a" in
-      --socket) continue ;;
+      --socket) [ "$manager" = npm ] || continue ;;
+    esac
+    case "$a" in
       -*=*) skip=0; uf=0; continue ;;
       -*)
         skip=0
@@ -173,7 +176,7 @@ _safe_pkg_subcmd() {
     if [ "$ws" = 1 ] && [ "$n" = "focus" ]; then printf '%s\n' focus; return 0; fi
     if [ "$ws" = 1 ] && [ "$a" = "foreach" ]; then ws=0; continue; fi
     ws=0
-    if [ "$berry" = 1 ] && [ "$n" = "workspaces" ]; then ws=1; continue; fi
+    if [ "$berry" = 1 ] && [ "$a" = "workspaces" ]; then ws=1; continue; fi
     if [ "$berry" = 1 ]; then
       case "$n" in
         link|unlink) printf '%s\n' "$n"; return 0 ;;
@@ -192,7 +195,9 @@ _safe_pkg_subcmd() {
     fi
     case "$manager:$a" in
       # The workspace's name and the pnpm version are skipped like a flag's value.
-      yarn:workspace|pnpm:with) skip=1; continue ;;
+      yarn:workspace|pnpm:with)
+        [ "$pf" = 1 ] && amb=1
+        skip=1; continue ;;
       pnpm:recursive|pnpm:multi|pnpm:m) continue ;;
       yarn:*|pnpm:*)
         [ "$pf" = 1 ] || return 0

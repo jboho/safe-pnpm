@@ -38,14 +38,15 @@ function global:yarn {
     $installN = @($installCmds | ForEach-Object { $_ -replace '-','' })
     $nativeN = @($nativeCmds | ForEach-Object { $_ -replace '-','' })
     # Walk the non-flag words: an install word or alias is the subcommand, and
-    # a known non-install command means native. The value of a listed flag or a
-    # directory flag is skipped, unless it is an install word or a flag. Any
+    # a known non-install command means native. The value of a listed flag or
+    # a directory flag is skipped, unless it is an install word or a flag. Any
     # other word is a package script yarn runs (native), unless it follows an
     # unlisted flag and an install word comes later: then it may be the flag's
-    # value, and the command is refused. yarn's `workspace NAME` and Yarn 2+ `workspaces foreach` lead to the
-    # command after them, matched exactly as yarn does. --socket is the
-    # wrapper's own flag, removed below, and is skipped. See _safe_pkg_subcmd
-    # in _safe_pkg_shared.sh.
+    # value, and the command is refused. yarn's `workspace NAME` and Yarn 2+
+    # `workspaces foreach` lead to the command after them and are matched
+    # exactly, as yarn does; right after an unlisted flag, `workspace` may be
+    # that flag's value too. --socket is the wrapper's own flag, removed
+    # below, and is skipped. See _safe_pkg_subcmd in _safe_pkg_shared.sh.
     $cmd = ''
     $seen = 0
     $g = $false
@@ -91,7 +92,7 @@ function global:yarn {
         if ($ws -and $n -eq 'focus') { $cmd = 'focus'; break }
         if ($ws -and $a -ceq 'foreach') { $ws = $false; continue }
         $ws = $false
-        if ($berry -and $n -eq 'workspaces') { $ws = $true; continue }
+        if ($berry -and $a -ceq 'workspaces') { $ws = $true; continue }
         if ($berry) {
             # Refused by the Yarn 2+ checks: they change what is installed.
             if ($n -in 'link','unlink') { $cmd = $n; break }
@@ -108,7 +109,7 @@ function global:yarn {
             break
         }
         # The workspace's name is skipped like a flag's value.
-        if ($a -ceq 'workspace') { $skip = $true; continue }
+        if ($a -ceq 'workspace') { if ($pf) { $amb = $true }; $skip = $true; continue }
         if (-not $pf) { break }
         $amb = $true
     }

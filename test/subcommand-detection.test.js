@@ -97,6 +97,8 @@ const YARN_SUBCMD = [
   ["Workspace app add x", ""],
   ["--socket myscript add x", ""],
   ["--emoji --socket false add x", "ambiguous"],
+  ["--silent workspace app add x", "ambiguous"],
+  ["--cwd --socket web add x", "add"],
 ];
 const BERRY_SUBCMD = [
   ["myscript up", ""],
@@ -108,6 +110,7 @@ const BERRY_SUBCMD = [
   ["workspaces foreach -A --exclude=web add x", "add"],
   ["workspaces foreach -A --exclude web add x", "ambiguous"],
   ["workspaces ForEach -A myscript add x", ""],
+  ["Workspaces foreach -A add x", ""],
 ];
 const finder = (dir, line, manager = "yarn") =>
   spawnSync(
@@ -177,6 +180,9 @@ const PNPM_SUBCMD = [
   ["With 10 install", ""],
   ["--socket myscript add x", ""],
   ["--silent --socket myscript add x", "ambiguous"],
+  ["--silent with 10 install", "ambiguous"],
+  ["--filter --socket app add x", "add"],
+  ["with --socket 10 install", "install"],
 ];
 test("pnpm: the finder reads a non-command first word as a script", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "safe-pnpm-sub-"));

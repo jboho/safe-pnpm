@@ -68,7 +68,11 @@ add("npm run build '--' --watch", "npm run build '--' --watch");
 add("npm run exit7", "npm run exit7");
 // In a Yarn 2+ project; each is refused or runs native before the Yarn 2+
 // checks, which need the image's node.
-const BERRY_NATIVE = ["yarn myscript up", "yarn plugin remove x"];
+const BERRY_NATIVE = [
+  "yarn myscript up",
+  "yarn plugin remove x",
+  "yarn Workspaces foreach -A add x",
+];
 const BERRY_AMBIGUOUS = ["yarn workspaces foreach -A myscript add x"];
 for (const cmd of [...BERRY_NATIVE, ...BERRY_AMBIGUOUS]) {
   add(

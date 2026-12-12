@@ -108,6 +108,8 @@ const NATIVE = [
   "pnpm Recursive add x",
   "pnpm With 10 install",
   "yarn Workspace app add x",
+  // npm keeps reading the wrapper's --socket as a flag it does not know
+  "npm --prefix --socket test install",
 ];
 
 // yarn and pnpm: an unknown word right after a flag the wrapper does not know
@@ -121,6 +123,8 @@ const AMBIGUOUS = [
   "yarn --some-future-flag value add x",
   "yarn --silent myscript add x",
   "yarn --emoji --socket false add x",
+  "pnpm --silent with 10 install",
+  "yarn --silent workspace app add x",
 ];
 
 const GLOBAL = [

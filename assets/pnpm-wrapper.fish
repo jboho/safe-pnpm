@@ -20,14 +20,15 @@ function pnpm
     or return 1
 
     # Walk the non-flag words: an install word or alias is the subcommand, and
-    # a known non-install command means native. The value of a listed flag or a
-    # directory flag is skipped, unless it is an install word or a flag. Any
+    # a known non-install command means native. The value of a listed flag or
+    # a directory flag is skipped, unless it is an install word or a flag. Any
     # other word is a package script pnpm runs (native), unless it follows an
     # unlisted flag and an install word comes later: then it may be the flag's
-    # value, and the command is refused. `recursive`, `multi`, `m` and `with VERSION` lead to the
-    # command after them, matched exactly as pnpm does. --socket is the
-    # wrapper's own flag and is skipped. See _safe_pkg_subcmd in
-    # _safe_pkg_shared.sh.
+    # value, and the command is refused. `recursive`, `multi`, `m` and `with
+    # VERSION` lead to the command after them and are matched exactly, as pnpm
+    # does; right after an unlisted flag, `with` may be that flag's value too.
+    # --socket is the wrapper's own flag and is skipped. See _safe_pkg_subcmd
+    # in _safe_pkg_shared.sh.
     set -l install_cmds install i add update up upgrade ci clean-install ic install-clean fetch remove rm un uninstall uni install-test it unlink dislink
     set -l native_cmds run exec dlx test t start stop restart publish pack list ls ll la why outdated audit config c get set init create link ln rebuild rb approve-builds store root bin patch patch-commit patch-remove import prune dedupe deploy licenses help env self-update setup doctor server cat-file cat-index find-hash
     set -l value_flags (_safe_pkg_valueflags pnpm)
@@ -78,6 +79,7 @@ function pnpm
                 continue
             else if test "$a" = with
                 # The pnpm version is skipped like a flag's value.
+                test $pf -eq 1; and set amb 1
                 set skip 1
             else if test $pf -eq 1
                 set amb 1

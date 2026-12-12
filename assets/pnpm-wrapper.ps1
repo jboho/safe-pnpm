@@ -18,14 +18,15 @@ function global:pnpm {
     $installN = @($installCmds | ForEach-Object { $_ -replace '-','' })
     $nativeN = @($nativeCmds | ForEach-Object { $_ -replace '-','' })
     # Walk the non-flag words: an install word or alias is the subcommand, and
-    # a known non-install command means native. The value of a listed flag or a
-    # directory flag is skipped, unless it is an install word or a flag. Any
+    # a known non-install command means native. The value of a listed flag or
+    # a directory flag is skipped, unless it is an install word or a flag. Any
     # other word is a package script pnpm runs (native), unless it follows an
     # unlisted flag and an install word comes later: then it may be the flag's
-    # value, and the command is refused. `recursive`, `multi`, `m` and `with VERSION` lead to the
-    # command after them, matched exactly as pnpm does. --socket is the
-    # wrapper's own flag, removed below, and is skipped. See _safe_pkg_subcmd
-    # in _safe_pkg_shared.sh.
+    # value, and the command is refused. `recursive`, `multi`, `m` and `with
+    # VERSION` lead to the command after them and are matched exactly, as pnpm
+    # does; right after an unlisted flag, `with` may be that flag's value too.
+    # --socket is the wrapper's own flag, removed below, and is skipped. See
+    # _safe_pkg_subcmd in _safe_pkg_shared.sh.
     $cmd = ''
     $seen = 0
     $skip = $false
@@ -61,7 +62,7 @@ function global:pnpm {
         # These run the command after them in every package.
         if ($a -cin 'recursive','multi','m') { continue }
         # The pnpm version is skipped like a flag's value.
-        if ($a -ceq 'with') { $skip = $true; continue }
+        if ($a -ceq 'with') { if ($pf) { $amb = $true }; $skip = $true; continue }
         if (-not $pf) { break }
         $amb = $true
     }
