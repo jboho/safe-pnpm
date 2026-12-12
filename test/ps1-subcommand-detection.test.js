@@ -8,6 +8,7 @@ const { IMAGE, hasDocker, buildPwshImage } = require("./helpers/pwsh-image");
 const {
   SCANNED,
   NATIVE,
+  AMBIGUOUS,
   GLOBAL,
   LOCAL,
   WRAPPER_CASES,
@@ -18,10 +19,8 @@ const skip = hasDocker ? false : "docker not available";
 
 // PowerShell turns an unquoted number into an Int32, which has no ToLower();
 // these walk past one as the value of an unknown flag.
-const PS_ONLY_SCANNED = [
-  "pnpm --some-future-flag 4 add x",
-  "npm --some-future-flag 3 i",
-];
+const PS_ONLY_SCANNED = ["npm --some-future-flag 3 i"];
+const PS_ONLY_AMBIGUOUS = ["pnpm --some-future-flag 4 add x"];
 
 const psList = (args) => `@(${args.map((a) => `'${a}'`).join(",")})`;
 
@@ -32,7 +31,15 @@ const psList = (args) => `@(${args.map((a) => `'${a}'`).join(",")})`;
 // "DOCKER" so a refusal can be shown to come before any container.
 const CASES = [];
 const add = (label, line) => CASES.push({ label, line });
-for (const cmd of [...SCANNED, ...PS_ONLY_SCANNED, ...NATIVE]) add(cmd, cmd);
+for (const cmd of [
+  ...SCANNED,
+  ...PS_ONLY_SCANNED,
+  ...NATIVE,
+  ...AMBIGUOUS,
+  ...PS_ONLY_AMBIGUOUS,
+]) {
+  add(cmd, cmd);
+}
 for (const args of GLOBAL) {
   const line =
     args[0] === "global"
@@ -59,6 +66,20 @@ for (const [mgr, args] of WRAPPER_CASES) {
 add("typed npm install -- -g", "npm install -- -g");
 add("npm run build '--' --watch", "npm run build '--' --watch");
 add("npm run exit7", "npm run exit7");
+// In a Yarn 2+ project; each is refused or runs native before the Yarn 2+
+// checks, which need the image's node.
+const BERRY_NATIVE = [
+  "yarn myscript up",
+  "yarn plugin remove x",
+  "yarn Workspaces foreach -A add x",
+];
+const BERRY_AMBIGUOUS = ["yarn workspaces foreach -A myscript add x"];
+for (const cmd of [...BERRY_NATIVE, ...BERRY_AMBIGUOUS]) {
+  add(
+    `berry: ${cmd}`,
+    `Set-Location /w/berry; try { ${cmd} } finally { Set-Location /w/proj }`,
+  );
+}
 
 let tmp;
 const results = new Map();
@@ -72,6 +93,12 @@ before(() => {
   for (const d of [bin, safe, outDir, path.join(tmp, "proj")]) {
     fs.mkdirSync(d, { recursive: true });
   }
+  fs.mkdirSync(path.join(tmp, "berry"));
+  fs.writeFileSync(path.join(tmp, "berry", "yarn.lock"), "");
+  fs.writeFileSync(
+    path.join(tmp, "berry", ".yarnrc.yml"),
+    "nodeLinker: node-modules\n",
+  );
   for (const f of [
     "_safe_pkg_shared.ps1",
     "npm-wrapper.ps1",
@@ -182,6 +209,40 @@ for (const cmd of NATIVE) {
       r.out,
     );
     assert.equal(r.status, "RC=0 ERRORS=0", r.out);
+  });
+}
+
+for (const cmd of [...AMBIGUOUS, ...PS_ONLY_AMBIGUOUS]) {
+  test(`ps1 wrapper refuses: ${cmd}`, { skip }, () => {
+    const r = result(cmd);
+    assert.deepEqual(r.events, [], r.out);
+    assert.equal(r.status, "RC=1 ERRORS=0", r.out);
+    assert.match(r.out, /or as a package script to run/);
+    // The bypass line leaves out the wrapper's own --socket.
+    const bypass = cmd.replace(" --socket", "").replace(" ", ".cmd ");
+    assert.ok(r.out.includes(`checks: ${bypass}`), r.out);
+  });
+}
+
+for (const cmd of BERRY_NATIVE) {
+  test(`ps1 wrapper passes through in a Yarn 2+ project: ${cmd}`, {
+    skip,
+  }, () => {
+    const r = result(`berry: ${cmd}`);
+    assert.deepEqual(
+      r.events.map((e) => e.trimEnd()),
+      [`NATIVE ${cmd}`],
+      r.out,
+    );
+    assert.equal(r.status, "RC=0 ERRORS=0", r.out);
+  });
+}
+for (const cmd of BERRY_AMBIGUOUS) {
+  test(`ps1 wrapper refuses in a Yarn 2+ project: ${cmd}`, { skip }, () => {
+    const r = result(`berry: ${cmd}`);
+    assert.deepEqual(r.events, [], r.out);
+    assert.equal(r.status, "RC=1 ERRORS=0", r.out);
+    assert.match(r.out, /or as a package script to run/);
   });
 }
 

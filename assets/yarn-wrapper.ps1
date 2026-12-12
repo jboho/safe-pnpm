@@ -37,28 +37,39 @@ function global:yarn {
     $valueFlags = @(_Safe_Pkg_Valueflags yarn)
     $installN = @($installCmds | ForEach-Object { $_ -replace '-','' })
     $nativeN = @($nativeCmds | ForEach-Object { $_ -replace '-','' })
-    # Walk the non-flag words: an install word or alias is the subcommand, a
-    # known non-install command means native, and anything else may be the value
-    # of a flag missing from $valueFlags, so try the next word (fails closed).
-    # The value of a listed flag or a directory flag is skipped, unless it is an
-    # install word or a flag. See _safe_pkg_subcmd in _safe_pkg_shared.sh.
+    # Walk the non-flag words: an install word or alias is the subcommand, and
+    # a known non-install command means native. The value of a listed flag or
+    # a directory flag is skipped, unless it is an install word or a flag. Any
+    # other word is a package script yarn runs (native), unless it follows an
+    # unlisted flag and an install word comes later: then it may be the flag's
+    # value, and the command is refused. yarn's `workspace NAME` and Yarn 2+
+    # `workspaces foreach` lead to the command after them and are matched
+    # exactly, as yarn does; right after an unlisted flag, `workspace` may be
+    # that flag's value too. --socket is the wrapper's own flag, removed
+    # below, and is skipped. See _safe_pkg_subcmd in _safe_pkg_shared.sh.
     $cmd = ''
     $seen = 0
     $g = $false
     $skip = $false
     $ws = $false
     $pend = ''
+    $uf = $false
+    $amb = $false
     # Without _Safe_Pkg_Dir_Flag every unlisted flag counts as taking a value,
     # and the install is refused below.
     $hasDirFlag = [bool](Get-Command _Safe_Pkg_Dir_Flag -ErrorAction SilentlyContinue)
     foreach ($a in $args) {
-        if ($a -like '-*=*') { $skip = $false; continue }
+        if ($a -eq '--socket') { continue }
+        if ($a -like '-*=*') { $skip = $false; $uf = $false; continue }
         if ($a -like '-*') {
             $skip = ($valueFlags -ccontains $a) -or -not $hasDirFlag -or [bool](_Safe_Pkg_Dir_Flag -Manager yarn -PassArgs @($a))
+            $uf = -not $skip
             continue
         }
         $n = "$a".ToLower() -replace '-',''
         if (-not $n) { continue }
+        $pf = $uf
+        $uf = $false
         $inst = $installN -contains $n
         if ($skip) {
             $skip = $false
@@ -79,8 +90,9 @@ function global:yarn {
         if ($g) { if ($n -in 'add','remove','upgrade') { $cmd = 'global' }; break }
         if ($n -eq 'global') { $g = $true; continue }
         if ($ws -and $n -eq 'focus') { $cmd = 'focus'; break }
+        if ($ws -and $a -ceq 'foreach') { $ws = $false; continue }
         $ws = $false
-        if ($berry -and $n -eq 'workspaces') { $ws = $true; continue }
+        if ($berry -and $a -ceq 'workspaces') { $ws = $true; continue }
         if ($berry) {
             # Refused by the Yarn 2+ checks: they change what is installed.
             if ($n -in 'link','unlink') { $cmd = $n; break }
@@ -91,7 +103,15 @@ function global:yarn {
             }
         }
         if ($nativeN -contains $n) { break }
-        if ($inst) { $cmd = $n; break }
+        if ($inst) {
+            $cmd = $n
+            if ($amb) { $cmd = 'ambiguous' }
+            break
+        }
+        # The workspace's name is skipped like a flag's value.
+        if ($a -ceq 'workspace') { if ($pf) { $amb = $true }; $skip = $true; continue }
+        if (-not $pf) { break }
+        $amb = $true
     }
     # A bare `yarn version` applies the deferred version changes.
     if ($pend -eq 'version') { $cmd = 'version' }
@@ -121,6 +141,13 @@ function global:yarn {
     $dashes = @($passArgs | Where-Object { $_ -match '^-{2,}$' })
     if ($dashes.Count) {
         Write-Host "✗ safe-pnpm: $($dashes[0]) is not supported through the wrapper; the sandbox adds --ignore-scripts and its other flags after your arguments, and after $($dashes[0]) they would not be read as flags." -ForegroundColor Red
+        Write-Host "  To run it without the safety checks: $(_Safe_Pkg_Bypass yarn) $(_Safe_Pkg_Quote_Args $passArgs)" -ForegroundColor Red
+        $global:LASTEXITCODE = 1
+        throw 'safe-pnpm: command refused'
+    }
+
+    if ($cmd -eq 'ambiguous') {
+        Write-Host "✗ safe-pnpm: a word before the yarn command follows a flag the wrapper does not know, so yarn could read it as that flag's value or as a package script to run with the rest as its arguments, and the wrapper cannot tell which. Write the flag as --flag=value, or run a script with yarn run." -ForegroundColor Red
         Write-Host "  To run it without the safety checks: $(_Safe_Pkg_Bypass yarn) $(_Safe_Pkg_Quote_Args $passArgs)" -ForegroundColor Red
         $global:LASTEXITCODE = 1
         throw 'safe-pnpm: command refused'

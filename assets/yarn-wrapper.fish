@@ -20,11 +20,16 @@ function yarn
     _safe_pkg_runner_check yarn $argv
     or return 1
 
-    # Walk the non-flag words: an install word or alias is the subcommand, a
-    # known non-install command means native, and anything else may be the value
-    # of a flag missing from value_flags, so try the next word (fails closed).
-    # The value of a listed flag or a directory flag is skipped, unless it is an
-    # install word or a flag. See _safe_pkg_subcmd in _safe_pkg_shared.sh.
+    # Walk the non-flag words: an install word or alias is the subcommand, and
+    # a known non-install command means native. The value of a listed flag or
+    # a directory flag is skipped, unless it is an install word or a flag. Any
+    # other word is a package script yarn runs (native), unless it follows an
+    # unlisted flag and an install word comes later: then it may be the flag's
+    # value, and the command is refused. yarn's `workspace NAME` and Yarn 2+
+    # `workspaces foreach` lead to the command after them and are matched
+    # exactly, as yarn does; right after an unlisted flag, `workspace` may be
+    # that flag's value too. --socket is the wrapper's own flag and is
+    # skipped. See _safe_pkg_subcmd in _safe_pkg_shared.sh.
     set -l install_cmds install add remove upgrade upgrade-interactive
     # Yarn 2+ also installs with up, dedupe and rebuild, and as a side effect
     # with link, unlink, version, set resolution and pack --install-if-needed
@@ -46,9 +51,14 @@ function yarn
     set -l skip 0
     set -l ws 0
     set -l pend
+    set -l uf 0
+    set -l amb 0
     for a in $argv
-        if string match -q -- '-*=*' $a
+        if test "$a" = --socket
+            continue
+        else if string match -q -- '-*=*' $a
             set skip 0
+            set uf 0
         else if string match -q -- '-*' $a
             set skip 0
             if contains -- $a $value_flags
@@ -59,9 +69,12 @@ function yarn
             else
                 set skip 1
             end
+            set uf (math 1 - $skip)
         else
             set -l n (string lower -- $a | string replace -a - '')
             test -z "$n"; and continue
+            set -l pf $uf
+            set uf 0
             set -l inst 0
             contains -- $n $ninstall; and set inst 1
             if test $skip -eq 1
@@ -93,12 +106,17 @@ function yarn
                 set subcmd focus
                 break
             end
+            if test $ws -eq 1; and test "$a" = foreach
+                set ws 0
+                continue
+            end
             set ws 0
+            if test $berry -eq 1; and test "$a" = workspaces
+                set ws 1
+                continue
+            end
             if test $berry -eq 1
                 switch $n
-                    case workspaces
-                        set ws 1
-                        continue
                     case link unlink
                         set subcmd $n
                         break
@@ -114,6 +132,15 @@ function yarn
                 break
             else if test $inst -eq 1
                 set subcmd $n
+                test $amb -eq 1; and set subcmd ambiguous
+                break
+            else if test "$a" = workspace
+                # The workspace's name is skipped like a flag's value.
+                test $pf -eq 1; and set amb 1
+                set skip 1
+            else if test $pf -eq 1
+                set amb 1
+            else
                 break
             end
         end
@@ -155,6 +182,12 @@ function yarn
     set -l dashes (string match -r -- '^-{2,}$' $pass_args)[1]
     if test -n "$dashes"
         echo "✗ safe-pnpm: $dashes is not supported through the wrapper; the sandbox adds --ignore-scripts and its other flags after your arguments, and after $dashes they would not be read as flags." >&2
+        echo "  To run it without the safety checks: command yarn "(string join ' ' -- (string escape -- $pass_args)) >&2
+        return 1
+    end
+
+    if test "$subcmd" = ambiguous
+        echo "✗ safe-pnpm: a word before the yarn command follows a flag the wrapper does not know, so yarn could read it as that flag's value or as a package script to run with the rest as its arguments, and the wrapper cannot tell which. Write the flag as --flag=value, or run a script with yarn run." >&2
         echo "  To run it without the safety checks: command yarn "(string join ' ' -- (string escape -- $pass_args)) >&2
         return 1
     end
