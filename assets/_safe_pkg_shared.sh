@@ -79,7 +79,7 @@ _safe_pkg_valueflags() {
 #   returns 0, or prints nothing. Walks the non-flag words in order:
 #     - an install word or alias           -> that is the subcommand
 #     - a known non-install command        -> nothing (run native)
-#     - anything else                      -> maybe the value of a flag missing
+#     - anything else (npm)                -> maybe the value of a flag missing
 #                                             from the list below; try the next word
 #   so an unknown value-taking flag fails closed. Flags in the list, and the
 #   directory flags of _safe_pkg_dir_flag, have their value skipped, so
@@ -104,8 +104,11 @@ _safe_pkg_valueflags() {
 #   from the list: that word may be the flag's value instead. If an install
 #   word comes later, both readings are possible, and the walk prints
 #   `ambiguous`, which _safe_pkg_dispatch refuses. yarn's `workspace NAME` and
-#   Yarn 2+ `workspaces foreach`, and pnpm's `recursive` (`multi`, `m`), come
-#   before the command they run.
+#   Yarn 2+ `workspaces foreach`, and pnpm's `recursive` (`multi`, `m`) and
+#   `with VERSION`, come before the command they run; yarn and pnpm match
+#   command names exactly, so these are compared before lowercasing.
+#   The wrapper's own `--socket` is skipped: _safe_pkg_dispatch removes it
+#   before the manager sees the rest.
 _safe_pkg_subcmd() {
   local manager="$1" install native valueflags a f n inst skip=0 seen=0 g=0 berry=0 ws=0 pend="" uf=0 pf amb=0
   shift
@@ -129,6 +132,7 @@ _safe_pkg_subcmd() {
   valueflags=" $(_safe_pkg_valueflags "$manager") "
   for a in "$@"; do
     case "$a" in
+      --socket) continue ;;
       -*=*) skip=0; uf=0; continue ;;
       -*)
         skip=0
@@ -167,7 +171,7 @@ _safe_pkg_subcmd() {
     fi
     if [ "$manager" = "yarn" ] && [ "$n" = "global" ]; then g=1; continue; fi
     if [ "$ws" = 1 ] && [ "$n" = "focus" ]; then printf '%s\n' focus; return 0; fi
-    if [ "$ws" = 1 ] && [ "$n" = "foreach" ]; then ws=0; continue; fi
+    if [ "$ws" = 1 ] && [ "$a" = "foreach" ]; then ws=0; continue; fi
     ws=0
     if [ "$berry" = 1 ] && [ "$n" = "workspaces" ]; then ws=1; continue; fi
     if [ "$berry" = 1 ]; then
@@ -186,9 +190,9 @@ _safe_pkg_subcmd() {
       [ "$amb" = 1 ] && n=ambiguous
       printf '%s\n' "$n"; return 0
     fi
-    case "$manager:$n" in
-      # The workspace's name is skipped like a flag's value.
-      yarn:workspace) skip=1; continue ;;
+    case "$manager:$a" in
+      # The workspace's name and the pnpm version are skipped like a flag's value.
+      yarn:workspace|pnpm:with) skip=1; continue ;;
       pnpm:recursive|pnpm:multi|pnpm:m) continue ;;
       yarn:*|pnpm:*)
         [ "$pf" = 1 ] || return 0

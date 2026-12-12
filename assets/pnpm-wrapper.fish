@@ -19,14 +19,15 @@ function pnpm
     _safe_pkg_runner_check pnpm $argv
     or return 1
 
-    # Walk the non-flag words: an install word or alias is the subcommand, a
-    # known non-install command means native, and anything else may be the value
-    # of a flag missing from value_flags, so try the next word (fails closed).
-    # The value of a listed flag or a directory flag is skipped, unless it is an
-    # install word or a flag. An unknown word is a package script pnpm runs
-    # (native), unless it follows an unlisted flag and an install word comes
-    # later: then it may be the flag's value, and the command is refused.
-    # See _safe_pkg_subcmd in _safe_pkg_shared.sh.
+    # Walk the non-flag words: an install word or alias is the subcommand, and
+    # a known non-install command means native. The value of a listed flag or a
+    # directory flag is skipped, unless it is an install word or a flag. Any
+    # other word is a package script pnpm runs (native), unless it follows an
+    # unlisted flag and an install word comes later: then it may be the flag's
+    # value, and the command is refused. `recursive`, `multi`, `m` and `with VERSION` lead to the
+    # command after them, matched exactly as pnpm does. --socket is the
+    # wrapper's own flag and is skipped. See _safe_pkg_subcmd in
+    # _safe_pkg_shared.sh.
     set -l install_cmds install i add update up upgrade ci clean-install ic install-clean fetch remove rm un uninstall uni install-test it unlink dislink
     set -l native_cmds run exec dlx test t start stop restart publish pack list ls ll la why outdated audit config c get set init create link ln rebuild rb approve-builds store root bin patch patch-commit patch-remove import prune dedupe deploy licenses help env self-update setup doctor server cat-file cat-index find-hash
     set -l value_flags (_safe_pkg_valueflags pnpm)
@@ -38,7 +39,9 @@ function pnpm
     set -l uf 0
     set -l amb 0
     for a in $argv
-        if string match -q -- '-*=*' $a
+        if test "$a" = --socket
+            continue
+        else if string match -q -- '-*=*' $a
             set skip 0
             set uf 0
         else if string match -q -- '-*' $a
@@ -70,9 +73,12 @@ function pnpm
                 set subcmd $n
                 test $amb -eq 1; and set subcmd ambiguous
                 break
-            else if contains -- $n recursive multi m
+            else if contains -- $a recursive multi m
                 # These run the command after them in every package.
                 continue
+            else if test "$a" = with
+                # The pnpm version is skipped like a flag's value.
+                set skip 1
             else if test $pf -eq 1
                 set amb 1
             else

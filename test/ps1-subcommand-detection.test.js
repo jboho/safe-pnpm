@@ -214,7 +214,9 @@ for (const cmd of [...AMBIGUOUS, ...PS_ONLY_AMBIGUOUS]) {
     assert.deepEqual(r.events, [], r.out);
     assert.equal(r.status, "RC=1 ERRORS=0", r.out);
     assert.match(r.out, /or as a package script to run/);
-    assert.ok(r.out.includes(`checks: ${cmd.replace(" ", ".cmd ")}`), r.out);
+    // The bypass line leaves out the wrapper's own --socket.
+    const bypass = cmd.replace(" --socket", "").replace(" ", ".cmd ");
+    assert.ok(r.out.includes(`checks: ${bypass}`), r.out);
   });
 }
 

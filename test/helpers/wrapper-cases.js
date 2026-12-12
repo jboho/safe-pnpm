@@ -59,11 +59,14 @@ const SCANNED = [
   // pnpm's string flags never take a flag as their value
   "pnpm -C --dir server install",
   "pnpm --reporter --dir server install",
-  // yarn: a flag with no value before the command, and a workspace's name
+  // yarn and pnpm: a flag with no value before the command, and the words
+  // that lead to the command they run
   "yarn --silent add x",
   "pnpm --silent add x",
   "pnpm recursive add x",
   "pnpm m install",
+  "pnpm with 10 install",
+  "pnpm with current add x",
   "yarn workspace app add x",
 ];
 
@@ -97,6 +100,14 @@ const NATIVE = [
   "yarn myscript add x",
   "yarn myscript install",
   "yarn workspace app myscript add x",
+  "pnpm with 10 myscript add x",
+  // the wrapper's own --socket is removed before the manager sees the rest
+  "yarn --socket myscript add x",
+  "pnpm --socket myscript add x",
+  // command names match exactly, so these are scripts too
+  "pnpm Recursive add x",
+  "pnpm With 10 install",
+  "yarn Workspace app add x",
 ];
 
 // yarn and pnpm: an unknown word right after a flag the wrapper does not know
@@ -109,6 +120,7 @@ const AMBIGUOUS = [
   "yarn --emoji false add x",
   "yarn --some-future-flag value add x",
   "yarn --silent myscript add x",
+  "yarn --emoji --socket false add x",
 ];
 
 const GLOBAL = [

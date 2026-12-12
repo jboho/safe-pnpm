@@ -20,14 +20,15 @@ function yarn
     _safe_pkg_runner_check yarn $argv
     or return 1
 
-    # Walk the non-flag words: an install word or alias is the subcommand, a
-    # known non-install command means native, and anything else may be the value
-    # of a flag missing from value_flags, so try the next word (fails closed).
-    # The value of a listed flag or a directory flag is skipped, unless it is an
-    # install word or a flag. An unknown word is a package script yarn runs
-    # (native), unless it follows an unlisted flag and an install word comes
-    # later: then it may be the flag's value, and the command is refused.
-    # See _safe_pkg_subcmd in _safe_pkg_shared.sh.
+    # Walk the non-flag words: an install word or alias is the subcommand, and
+    # a known non-install command means native. The value of a listed flag or a
+    # directory flag is skipped, unless it is an install word or a flag. Any
+    # other word is a package script yarn runs (native), unless it follows an
+    # unlisted flag and an install word comes later: then it may be the flag's
+    # value, and the command is refused. yarn's `workspace NAME` and Yarn 2+ `workspaces foreach` lead to the
+    # command after them, matched exactly as yarn does. --socket is the
+    # wrapper's own flag and is skipped. See _safe_pkg_subcmd in
+    # _safe_pkg_shared.sh.
     set -l install_cmds install add remove upgrade upgrade-interactive
     # Yarn 2+ also installs with up, dedupe and rebuild, and as a side effect
     # with link, unlink, version, set resolution and pack --install-if-needed
@@ -52,7 +53,9 @@ function yarn
     set -l uf 0
     set -l amb 0
     for a in $argv
-        if string match -q -- '-*=*' $a
+        if test "$a" = --socket
+            continue
+        else if string match -q -- '-*=*' $a
             set skip 0
             set uf 0
         else if string match -q -- '-*' $a
@@ -102,7 +105,7 @@ function yarn
                 set subcmd focus
                 break
             end
-            if test $ws -eq 1; and test "$n" = foreach
+            if test $ws -eq 1; and test "$a" = foreach
                 set ws 0
                 continue
             end
@@ -129,7 +132,7 @@ function yarn
                 set subcmd $n
                 test $amb -eq 1; and set subcmd ambiguous
                 break
-            else if test "$n" = workspace
+            else if test "$a" = workspace
                 # The workspace's name is skipped like a flag's value.
                 set skip 1
             else if test $pf -eq 1

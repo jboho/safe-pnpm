@@ -94,6 +94,9 @@ const YARN_SUBCMD = [
   ["--emoji false add x", "ambiguous"],
   ["--silent global add x", "global"],
   ["global myscript add x", ""],
+  ["Workspace app add x", ""],
+  ["--socket myscript add x", ""],
+  ["--emoji --socket false add x", "ambiguous"],
 ];
 const BERRY_SUBCMD = [
   ["myscript up", ""],
@@ -102,6 +105,9 @@ const BERRY_SUBCMD = [
   ["workspaces foreach -A run build", ""],
   ["workspaces foreach -A myscript add x", "ambiguous"],
   ["workspaces focus a", "focus"],
+  ["workspaces foreach -A --exclude=web add x", "add"],
+  ["workspaces foreach -A --exclude web add x", "ambiguous"],
+  ["workspaces ForEach -A myscript add x", ""],
 ];
 const finder = (dir, line, manager = "yarn") =>
   spawnSync(
@@ -146,7 +152,8 @@ for (const [kind, extra] of [
 
 // pnpm 10 and 12 also run a first word that is not a command as a package
 // script, with the rest as its arguments; recursive, multi and m run the
-// command after them in every workspace package.
+// command after them in every workspace package, and pnpm 11+ `with VERSION`
+// runs it under another pnpm version.
 const PNPM_SUBCMD = [
   ["myscript add x", ""],
   ["myscript install", ""],
@@ -162,6 +169,14 @@ const PNPM_SUBCMD = [
   ["--silent myscript add x", "ambiguous"],
   ["-r myscript add x", "ambiguous"],
   ["--some-future-flag value add x", "ambiguous"],
+  ["with 10 install", "install"],
+  ["with current add x", "add"],
+  ["with 10 myscript add x", ""],
+  ["Recursive add x", ""],
+  ["M install", ""],
+  ["With 10 install", ""],
+  ["--socket myscript add x", ""],
+  ["--silent --socket myscript add x", "ambiguous"],
 ];
 test("pnpm: the finder reads a non-command first word as a script", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "safe-pnpm-sub-"));

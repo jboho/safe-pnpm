@@ -17,14 +17,15 @@ function global:pnpm {
     $valueFlags = @(_Safe_Pkg_Valueflags pnpm)
     $installN = @($installCmds | ForEach-Object { $_ -replace '-','' })
     $nativeN = @($nativeCmds | ForEach-Object { $_ -replace '-','' })
-    # Walk the non-flag words: an install word or alias is the subcommand, a
-    # known non-install command means native, and anything else may be the value
-    # of a flag missing from $valueFlags, so try the next word (fails closed).
-    # The value of a listed flag or a directory flag is skipped, unless it is an
-    # install word or a flag. An unknown word is a package script pnpm runs
-    # (native), unless it follows an unlisted flag and an install word comes
-    # later: then it may be the flag's value, and the command is refused.
-    # See _safe_pkg_subcmd in _safe_pkg_shared.sh.
+    # Walk the non-flag words: an install word or alias is the subcommand, and
+    # a known non-install command means native. The value of a listed flag or a
+    # directory flag is skipped, unless it is an install word or a flag. Any
+    # other word is a package script pnpm runs (native), unless it follows an
+    # unlisted flag and an install word comes later: then it may be the flag's
+    # value, and the command is refused. `recursive`, `multi`, `m` and `with VERSION` lead to the
+    # command after them, matched exactly as pnpm does. --socket is the
+    # wrapper's own flag, removed below, and is skipped. See _safe_pkg_subcmd
+    # in _safe_pkg_shared.sh.
     $cmd = ''
     $seen = 0
     $skip = $false
@@ -34,6 +35,7 @@ function global:pnpm {
     # and the install is refused below.
     $hasDirFlag = [bool](Get-Command _Safe_Pkg_Dir_Flag -ErrorAction SilentlyContinue)
     foreach ($a in $args) {
+        if ($a -eq '--socket') { continue }
         if ($a -like '-*=*') { $skip = $false; $uf = $false; continue }
         if ($a -like '-*') {
             $skip = ($valueFlags -ccontains $a) -or -not $hasDirFlag -or [bool](_Safe_Pkg_Dir_Flag -Manager pnpm -PassArgs @($a))
@@ -57,7 +59,9 @@ function global:pnpm {
             break
         }
         # These run the command after them in every package.
-        if ($n -in 'recursive','multi','m') { continue }
+        if ($a -cin 'recursive','multi','m') { continue }
+        # The pnpm version is skipped like a flag's value.
+        if ($a -ceq 'with') { $skip = $true; continue }
         if (-not $pf) { break }
         $amb = $true
     }
