@@ -19,10 +19,8 @@ const skip = hasDocker ? false : "docker not available";
 
 // PowerShell turns an unquoted number into an Int32, which has no ToLower();
 // these walk past one as the value of an unknown flag.
-const PS_ONLY_SCANNED = [
-  "pnpm --some-future-flag 4 add x",
-  "npm --some-future-flag 3 i",
-];
+const PS_ONLY_SCANNED = ["npm --some-future-flag 3 i"];
+const PS_ONLY_AMBIGUOUS = ["pnpm --some-future-flag 4 add x"];
 
 const psList = (args) => `@(${args.map((a) => `'${a}'`).join(",")})`;
 
@@ -33,7 +31,13 @@ const psList = (args) => `@(${args.map((a) => `'${a}'`).join(",")})`;
 // "DOCKER" so a refusal can be shown to come before any container.
 const CASES = [];
 const add = (label, line) => CASES.push({ label, line });
-for (const cmd of [...SCANNED, ...PS_ONLY_SCANNED, ...NATIVE, ...AMBIGUOUS]) {
+for (const cmd of [
+  ...SCANNED,
+  ...PS_ONLY_SCANNED,
+  ...NATIVE,
+  ...AMBIGUOUS,
+  ...PS_ONLY_AMBIGUOUS,
+]) {
   add(cmd, cmd);
 }
 for (const args of GLOBAL) {
@@ -204,16 +208,13 @@ for (const cmd of NATIVE) {
   });
 }
 
-for (const cmd of AMBIGUOUS) {
+for (const cmd of [...AMBIGUOUS, ...PS_ONLY_AMBIGUOUS]) {
   test(`ps1 wrapper refuses: ${cmd}`, { skip }, () => {
     const r = result(cmd);
     assert.deepEqual(r.events, [], r.out);
     assert.equal(r.status, "RC=1 ERRORS=0", r.out);
     assert.match(r.out, /or as a package script to run/);
-    assert.ok(
-      r.out.includes(`checks: yarn.cmd ${cmd.slice("yarn ".length)}`),
-      r.out,
-    );
+    assert.ok(r.out.includes(`checks: ${cmd.replace(" ", ".cmd ")}`), r.out);
   });
 }
 

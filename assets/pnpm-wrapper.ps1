@@ -21,21 +21,29 @@ function global:pnpm {
     # known non-install command means native, and anything else may be the value
     # of a flag missing from $valueFlags, so try the next word (fails closed).
     # The value of a listed flag or a directory flag is skipped, unless it is an
-    # install word or a flag. See _safe_pkg_subcmd in _safe_pkg_shared.sh.
+    # install word or a flag. An unknown word is a package script pnpm runs
+    # (native), unless it follows an unlisted flag and an install word comes
+    # later: then it may be the flag's value, and the command is refused.
+    # See _safe_pkg_subcmd in _safe_pkg_shared.sh.
     $cmd = ''
     $seen = 0
     $skip = $false
+    $uf = $false
+    $amb = $false
     # Without _Safe_Pkg_Dir_Flag every unlisted flag counts as taking a value,
     # and the install is refused below.
     $hasDirFlag = [bool](Get-Command _Safe_Pkg_Dir_Flag -ErrorAction SilentlyContinue)
     foreach ($a in $args) {
-        if ($a -like '-*=*') { $skip = $false; continue }
+        if ($a -like '-*=*') { $skip = $false; $uf = $false; continue }
         if ($a -like '-*') {
             $skip = ($valueFlags -ccontains $a) -or -not $hasDirFlag -or [bool](_Safe_Pkg_Dir_Flag -Manager pnpm -PassArgs @($a))
+            $uf = -not $skip
             continue
         }
         $n = "$a".ToLower() -replace '-',''
         if (-not $n) { continue }
+        $pf = $uf
+        $uf = $false
         $inst = $installN -contains $n
         if ($skip) {
             $skip = $false
@@ -43,7 +51,15 @@ function global:pnpm {
         }
         $seen = 1
         if ($nativeN -contains $n) { break }
-        if ($inst) { $cmd = $n; break }
+        if ($inst) {
+            $cmd = $n
+            if ($amb) { $cmd = 'ambiguous' }
+            break
+        }
+        # These run the command after them in every package.
+        if ($n -in 'recursive','multi','m') { continue }
+        if (-not $pf) { break }
+        $amb = $true
     }
     if (-not $cmd) {
         $pnpmExe = (_Safe_Pkg_Native_Exe pnpm)
@@ -69,6 +85,13 @@ function global:pnpm {
     $dashes = @($passArgs | Where-Object { $_ -match '^-{2,}$' })
     if ($dashes.Count) {
         Write-Host "✗ safe-pnpm: $($dashes[0]) is not supported through the wrapper; the sandbox adds --ignore-scripts and its other flags after your arguments, and after $($dashes[0]) they would not be read as flags." -ForegroundColor Red
+        Write-Host "  To run it without the safety checks: $(_Safe_Pkg_Bypass pnpm) $(_Safe_Pkg_Quote_Args $passArgs)" -ForegroundColor Red
+        $global:LASTEXITCODE = 1
+        throw 'safe-pnpm: command refused'
+    }
+
+    if ($cmd -eq 'ambiguous') {
+        Write-Host "✗ safe-pnpm: a word before the pnpm command follows a flag the wrapper does not know, so pnpm could read it as that flag's value or as a package script to run with the rest as its arguments, and the wrapper cannot tell which. Write the flag as --flag=value, or run a script with pnpm run." -ForegroundColor Red
         Write-Host "  To run it without the safety checks: $(_Safe_Pkg_Bypass pnpm) $(_Safe_Pkg_Quote_Args $passArgs)" -ForegroundColor Red
         $global:LASTEXITCODE = 1
         throw 'safe-pnpm: command refused'

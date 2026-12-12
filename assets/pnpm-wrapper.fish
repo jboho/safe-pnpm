@@ -23,7 +23,10 @@ function pnpm
     # known non-install command means native, and anything else may be the value
     # of a flag missing from value_flags, so try the next word (fails closed).
     # The value of a listed flag or a directory flag is skipped, unless it is an
-    # install word or a flag. See _safe_pkg_subcmd in _safe_pkg_shared.sh.
+    # install word or a flag. An unknown word is a package script pnpm runs
+    # (native), unless it follows an unlisted flag and an install word comes
+    # later: then it may be the flag's value, and the command is refused.
+    # See _safe_pkg_subcmd in _safe_pkg_shared.sh.
     set -l install_cmds install i add update up upgrade ci clean-install ic install-clean fetch remove rm un uninstall uni install-test it unlink dislink
     set -l native_cmds run exec dlx test t start stop restart publish pack list ls ll la why outdated audit config c get set init create link ln rebuild rb approve-builds store root bin patch patch-commit patch-remove import prune dedupe deploy licenses help env self-update setup doctor server cat-file cat-index find-hash
     set -l value_flags (_safe_pkg_valueflags pnpm)
@@ -32,9 +35,12 @@ function pnpm
     set -l subcmd
     set -l seen 0
     set -l skip 0
+    set -l uf 0
+    set -l amb 0
     for a in $argv
         if string match -q -- '-*=*' $a
             set skip 0
+            set uf 0
         else if string match -q -- '-*' $a
             set skip 0
             if contains -- $a $value_flags
@@ -45,9 +51,12 @@ function pnpm
             else
                 set skip 1
             end
+            set uf (math 1 - $skip)
         else
             set -l n (string lower -- $a | string replace -a - '')
             test -z "$n"; and continue
+            set -l pf $uf
+            set uf 0
             set -l inst 0
             contains -- $n $ninstall; and set inst 1
             if test $skip -eq 1
@@ -59,6 +68,14 @@ function pnpm
                 break
             else if test $inst -eq 1
                 set subcmd $n
+                test $amb -eq 1; and set subcmd ambiguous
+                break
+            else if contains -- $n recursive multi m
+                # These run the command after them in every package.
+                continue
+            else if test $pf -eq 1
+                set amb 1
+            else
                 break
             end
         end
@@ -91,6 +108,12 @@ function pnpm
     set -l dashes (string match -r -- '^-{2,}$' $pass_args)[1]
     if test -n "$dashes"
         echo "✗ safe-pnpm: $dashes is not supported through the wrapper; the sandbox adds --ignore-scripts and its other flags after your arguments, and after $dashes they would not be read as flags." >&2
+        echo "  To run it without the safety checks: command pnpm "(string join ' ' -- (string escape -- $pass_args)) >&2
+        return 1
+    end
+
+    if test "$subcmd" = ambiguous
+        echo "✗ safe-pnpm: a word before the pnpm command follows a flag the wrapper does not know, so pnpm could read it as that flag's value or as a package script to run with the rest as its arguments, and the wrapper cannot tell which. Write the flag as --flag=value, or run a script with pnpm run." >&2
         echo "  To run it without the safety checks: command pnpm "(string join ' ' -- (string escape -- $pass_args)) >&2
         return 1
     end

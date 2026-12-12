@@ -55,7 +55,7 @@ const shRefusalProbe = (shell, cmd) =>
       "-c",
       `_SAFE_PKG_SHARED_LOADED=1
 command() { echo NATIVE; }
-source "$1/_safe_pkg_shared.sh"; source "$1/yarn-wrapper.sh"
+source "$1/_safe_pkg_shared.sh"; source "$1/pnpm-wrapper.sh"; source "$1/yarn-wrapper.sh"
 _safe_pkg_prescan() { echo scanned; return 1; }
 ${cmd}`,
       shell,
@@ -103,15 +103,16 @@ const BERRY_SUBCMD = [
   ["workspaces foreach -A myscript add x", "ambiguous"],
   ["workspaces focus a", "focus"],
 ];
-const finder = (dir, line) =>
+const finder = (dir, line, manager = "yarn") =>
   spawnSync(
     "bash",
     [
       "-c",
-      `source "$1/_safe_pkg_shared.sh"; shift; cd "$1" || exit 9; shift; _safe_pkg_subcmd yarn "$@"`,
+      `source "$1/_safe_pkg_shared.sh"; shift; cd "$1" || exit 9; shift; m="$1"; shift; _safe_pkg_subcmd "$m" "$@"`,
       "bash",
       ASSETS,
       dir,
+      manager,
       ...line.split(" "),
     ],
     { encoding: "utf8", env: { ...PROBE_ENV, HOME: dir } },
@@ -142,6 +143,38 @@ for (const [kind, extra] of [
     }
   });
 }
+
+// pnpm 10 and 12 also run a first word that is not a command as a package
+// script, with the rest as its arguments; recursive, multi and m run the
+// command after them in every workspace package.
+const PNPM_SUBCMD = [
+  ["myscript add x", ""],
+  ["myscript install", ""],
+  ["dist-tag add pkg@1 next", ""],
+  ["recursive add x", "add"],
+  ["m install", "install"],
+  ["multi myscript add x", ""],
+  ["--filter app add x", "add"],
+  ["--filter app myscript add x", ""],
+  ["--silent add x", "add"],
+  ["-r add x", "add"],
+  ["--some-future-flag=value add x", "add"],
+  ["--silent myscript add x", "ambiguous"],
+  ["-r myscript add x", "ambiguous"],
+  ["--some-future-flag value add x", "ambiguous"],
+];
+test("pnpm: the finder reads a non-command first word as a script", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "safe-pnpm-sub-"));
+  try {
+    for (const [line, want] of PNPM_SUBCMD) {
+      const r = finder(dir, line, "pnpm");
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(r.stdout.trim(), want, `pnpm ${line}`);
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 const fishAvailable =
   spawnSync("fish", ["--version"], { stdio: "pipe" }).status === 0;
@@ -196,7 +229,7 @@ ${cmd}`,
     ],
     { encoding: "utf8", cwd },
   );
-for (const cmd of NATIVE.filter((c) => c.startsWith("yarn "))) {
+for (const cmd of NATIVE.filter((c) => /^(yarn|pnpm) /.test(c))) {
   test(`fish wrapper passes through: ${cmd}`, { skip: !fishAvailable }, () => {
     assert.equal(fishNativeProbe(cmd).stdout.trim(), "NATIVE");
   });
@@ -207,9 +240,11 @@ for (const cmd of AMBIGUOUS) {
     assert.equal(r.stdout, "");
     assert.equal(r.status, 1);
     assert.match(r.stderr, AMBIGUOUS_REFUSAL);
-    assert.match(
+    assert.ok(
+      r.stderr.includes(
+        `To run it without the safety checks: command ${cmd.split(" ")[0]} `,
+      ),
       r.stderr,
-      /To run it without the safety checks: command yarn /,
     );
   });
 }

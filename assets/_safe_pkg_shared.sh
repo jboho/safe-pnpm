@@ -98,13 +98,14 @@ _safe_pkg_valueflags() {
 #   _safe_pkg_yarn_berry_check refuses: `link`, `unlink`, `version` (but not
 #   `version check`), `set resolution` (printed as `setresolution`) and
 #   `pack --install-if-needed` (printed as `packinstall`).
-#   yarn runs any other first word as a package script, with the words after
-#   it as the script's arguments, so for yarn an unknown word ends the walk
-#   (run native, like `yarn run`), except right after a flag missing from the
-#   list: that word may be the flag's value instead. If an install word comes
-#   later, both readings are possible, and the walk prints `ambiguous`, which
-#   _safe_pkg_dispatch refuses. `workspace NAME` and Yarn 2+ `workspaces
-#   foreach` come before the command they run.
+#   yarn and pnpm run any other first word as a package script, with the
+#   words after it as the script's arguments, so for them an unknown word ends
+#   the walk (run native, like `yarn run`), except right after a flag missing
+#   from the list: that word may be the flag's value instead. If an install
+#   word comes later, both readings are possible, and the walk prints
+#   `ambiguous`, which _safe_pkg_dispatch refuses. yarn's `workspace NAME` and
+#   Yarn 2+ `workspaces foreach`, and pnpm's `recursive` (`multi`, `m`), come
+#   before the command they run.
 _safe_pkg_subcmd() {
   local manager="$1" install native valueflags a f n inst skip=0 seen=0 g=0 berry=0 ws=0 pend="" uf=0 pf amb=0
   shift
@@ -185,12 +186,14 @@ _safe_pkg_subcmd() {
       [ "$amb" = 1 ] && n=ambiguous
       printf '%s\n' "$n"; return 0
     fi
-    if [ "$manager" = "yarn" ]; then
+    case "$manager:$n" in
       # The workspace's name is skipped like a flag's value.
-      if [ "$n" = "workspace" ]; then skip=1; continue; fi
-      [ "$pf" = 1 ] || return 0
-      amb=1
-    fi
+      yarn:workspace) skip=1; continue ;;
+      pnpm:recursive|pnpm:multi|pnpm:m) continue ;;
+      yarn:*|pnpm:*)
+        [ "$pf" = 1 ] || return 0
+        amb=1 ;;
+    esac
   done
   [ "$pend" = version ] && { printf '%s\n' version; return 0; }
   if [ "$manager" = "yarn" ] && [ "$seen" = 0 ]; then
@@ -1367,8 +1370,8 @@ _safe_pkg_dispatch() {
     esac
   done
 
-  if [ "$manager" = "yarn" ] && [ "$(_safe_pkg_subcmd yarn "$@")" = ambiguous ]; then
-    echo "✗ safe-pnpm: a word before the yarn command follows a flag the wrapper does not know, so yarn could read it as that flag's value or as a package script to run with the rest as its arguments, and the wrapper cannot tell which. Write the flag as --flag=value, or run a script with yarn run." >&2
+  if [ "$(_safe_pkg_subcmd "$manager" "$@")" = ambiguous ]; then
+    echo "✗ safe-pnpm: a word before the $manager command follows a flag the wrapper does not know, so $manager could read it as that flag's value or as a package script to run with the rest as its arguments, and the wrapper cannot tell which. Write the flag as --flag=value, or run a script with $manager run." >&2
     echo "  To run it without the safety checks: $(_safe_pkg_bypass "$manager")$(printf ' %q' "$@")" >&2
     return 1
   fi

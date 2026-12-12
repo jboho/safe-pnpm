@@ -39,7 +39,6 @@ const SCANNED = [
   "pnpm --store-dir /s add x",
   "pnpm --registry http://r add y",
   "pnpm --network-concurrency 4 install",
-  "pnpm --some-future-flag value add x",
   "pnpm --filter test add x",
   "pnpm -rC web add x",
   "npm --audit-level high i",
@@ -62,6 +61,9 @@ const SCANNED = [
   "pnpm --reporter --dir server install",
   // yarn: a flag with no value before the command, and a workspace's name
   "yarn --silent add x",
+  "pnpm --silent add x",
+  "pnpm recursive add x",
+  "pnpm m install",
   "yarn workspace app add x",
 ];
 
@@ -86,17 +88,24 @@ const NATIVE = [
   "yarn global",
   "npm -C docs run build",
   "pnpm --dir test run build",
-  // yarn runs the first word as a package script when it is not a command
+  // yarn and pnpm run the first word as a package script when it is not a
+  // command
+  "pnpm myscript add x",
+  "pnpm myscript install",
+  "pnpm recursive myscript add x",
+  "pnpm dist-tag add pkg@1 next",
   "yarn myscript add x",
   "yarn myscript install",
   "yarn workspace app myscript add x",
 ];
 
-// yarn: an unknown word right after a flag the wrapper does not know may be
-// that flag's value or a package script yarn runs with the rest as its
+// yarn and pnpm: an unknown word right after a flag the wrapper does not know
+// may be that flag's value or a package script run with the rest as its
 // arguments. Scanning would run the script in the fetch phase, next to the
 // registry token, and running natively would skip the scan, so both refuse.
 const AMBIGUOUS = [
+  "pnpm --some-future-flag value add x",
+  "pnpm --silent myscript add x",
   "yarn --emoji false add x",
   "yarn --some-future-flag value add x",
   "yarn --silent myscript add x",
